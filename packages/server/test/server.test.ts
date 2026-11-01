@@ -1,0 +1,91 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { decode, encode, PROTOCOL_VERSION, RED, type ClientMessage, type ServerMessage, type Snapshot } from '@hyperhax/shared';
+
+const PORT = 18000 + Math.floor(Math.random() * 1000);
+let server: ChildProcess;
+
+class Client {
+  ws: WebSocket;
+  msgs: ServerMessage[] = [];
+  constructor() {
+    this.ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    this.ws.on('message', (d) => this.msgs.push(decode<ServerMessage>(d as Buffer)));
+  }
+  open() {
+    return new Promise<void>((r) => this.ws.once('open', () => r()));
+  }
+  send(m: ClientMessage) {
+    this.ws.send(encode(m));
+  }
+  async wait<T extends ServerMessage['t']>(t: T, pred: (m: Extract<ServerMessage, { t: T }>) => boolean = () => true, ms = 3000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const i = this.msgs.findIndex((m) => m.t === t && pred(m as Extract<ServerMessage, { t: T }>));
+      if (i >= 0) return this.msgs.splice(0, i + 1)[i] as Extract<ServerMessage, { t: T }>;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`timeout waiting for ${t}`);
+  }
+}
+
+beforeAll(async () => {
+  server = spawn('npx', ['tsx', 'packages/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), STATIC_DIR: '/nonexistent' }, stdio: 'pipe' });
+  await new Promise<void>((resolve, reject) => {
+    server.stdout!.on('data', (d) => String(d).includes('listening') && resolve());
+    server.on('exit', () => reject(new Error('server exited')));
+  });
+}, 20000);
+
+afterAll(() => {
+  server?.kill();
+});
+
+describe('server', () => {
+  it('runs a room: create, join, start, receive snapshots and apply inputs', async () => {
+    const a = new Client();
+    const b = new Client();
+    await Promise.all([a.open(), b.open()]);
+    const idA = (await a.wait('welcome')).id;
+    a.send({ t: 'hello', v: PROTOCOL_VERSION, name: 'Alice', avatar: '9' });
+    b.send({ t: 'hello', v: PROTOCOL_VERSION, name: 'Bob', avatar: '' });
+    await a.wait('rooms');
+    a.send({ t: 'createRoom', name: 'Test', password: 'pw', maxPlayers: 4 });
+    const joined = await a.wait('joined');
+    expect(joined.room.adminId).toBe(idA);
+
+    const rooms = await b.wait('rooms', (m) => m.rooms.length > 0);
+    b.send({ t: 'joinRoom', id: rooms.rooms[0].id, password: 'bad' });
+    await b.wait('error');
+    b.send({ t: 'joinRoom', id: rooms.rooms[0].id, password: 'pw' });
+    await b.wait('joined');
+
+    a.send({ t: 'setTeam', id: idA, team: RED });
+    a.send({ t: 'start' });
+    await a.wait('gameStart');
+    const first = await a.wait('s');
+    const s0 = decode<Snapshot>(first.s);
+    expect(s0.players.length).toBe(15);
+    const x0 = s0.players[2];
+
+    for (let i = 1; i <= 40; i++) a.send({ t: 'i', s: i, b: 8 /* right */ });
+    await a.wait('s', (m) => m.a >= 40, 3000);
+    // The last input (right) stays applied while no new input arrives.
+    await new Promise((r) => setTimeout(r, 400));
+    a.msgs = a.msgs.filter((m) => m.t === 's');
+    const later = a.msgs[a.msgs.length - 1] as Extract<ServerMessage, { t: 's' }>;
+    const s1 = decode<Snapshot>(later.s);
+    expect(s1.players[2]).toBeGreaterThan(x0 + 20);
+
+    // Non-admins cannot stop the game.
+    b.send({ t: 'stop' });
+    a.send({ t: 'chat', text: 'hello' });
+    const chat = await b.wait('chat', (m) => m.kind === 'chat');
+    expect(chat.text).toBe('hello');
+    a.send({ t: 'stop' });
+    await b.wait('gameStop');
+    a.ws.close();
+    b.ws.close();
+  }, 15000);
+});

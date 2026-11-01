@@ -1,0 +1,17 @@
+{
+  "name": "@hyperhax/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/index.js --packages=external --alias:@hyperhax/shared=../shared/src/index.ts"
+  },
+  "dependencies": {
+    "@hyperhax/shared": "*",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

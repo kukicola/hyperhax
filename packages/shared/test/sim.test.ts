@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BUILTIN_MAPS,
+  DEFAULT_SETTINGS,
+  INPUT_DASH,
+  INPUT_KICK,
+  INPUT_RIGHT,
+  kickPowerFor,
+  parseStadium,
+  PHASE_GOAL,
+  PHASE_KICKOFF,
+  PHASE_PLAYING,
+  RED,
+  BLUE,
+  Simulation,
+  type SimEvent,
+} from '../src';
+
+const futsal = parseStadium(BUILTIN_MAPS[0].source);
+
+function setup() {
+  const sim = new Simulation(futsal, { ...DEFAULT_SETTINGS });
+  sim.addPlayer(1, RED);
+  sim.resetPositions();
+  return sim;
+}
+
+/** Puts player 1 right behind the ball, touching distance. */
+function placeAtBall(sim: Simulation) {
+  const p = sim.getPlayer(1)!;
+  p.disc.x = sim.ball.x - p.disc.radius - sim.ball.radius - 1;
+  p.disc.y = sim.ball.y;
+  p.disc.xspeed = p.disc.yspeed = 0;
+  return p;
+}
+
+function shoot(holdTicks: number): { speed: number; events: SimEvent[] } {
+  const sim = setup();
+  placeAtBall(sim);
+  const events: SimEvent[] = [];
+  for (let i = 0; i < holdTicks; i++) {
+    sim.setInput(1, INPUT_KICK);
+    sim.step(events);
+    placeAtBall(sim); // keep the ball in reach while charging
+  }
+  sim.setInput(1, 0);
+  sim.step(events);
+  return { speed: Math.hypot(sim.ball.xspeed, sim.ball.yspeed), events };
+}
+
+describe('stadium parsing', () => {
+  it('parses the built-in maps', () => {
+    for (const m of BUILTIN_MAPS) {
+      const s = parseStadium(m.source);
+      expect(s.goals).toHaveLength(2);
+      expect(s.discs.length).toBeGreaterThan(0);
+    }
+    expect(futsal.playerPhysics.kickStrength).toBe(4.5);
+    expect(futsal.discs[0].radius).toBe(6.3);
+  });
+});
+
+describe('charged kick', () => {
+  it('does not kick while the button is held', () => {
+    const sim = setup();
+    placeAtBall(sim);
+    for (let i = 0; i < 10; i++) {
+      sim.setInput(1, INPUT_KICK);
+      sim.step();
+    }
+    expect(sim.getPlayer(1)!.charging).toBe(true);
+    expect(sim.phase).toBe(PHASE_KICKOFF);
+  });
+
+  it('kicks on release, harder the longer it was held', () => {
+    const tap = shoot(1);
+    const mid = shoot(15);
+    const full = shoot(DEFAULT_SETTINGS.chargeTicks + 30);
+    expect(tap.events.some((e) => e.type === 'kick')).toBe(true);
+    expect(tap.speed).toBeGreaterThan(0);
+    expect(mid.speed).toBeGreaterThan(tap.speed);
+    expect(full.speed).toBeGreaterThan(mid.speed);
+    expect(kickPowerFor(DEFAULT_SETTINGS, 1000)).toBeCloseTo(DEFAULT_SETTINGS.maxKickPower);
+  });
+
+  it('fires within the grace window when the ball arrives after release', () => {
+    const sim = setup();
+    const p = sim.getPlayer(1)!;
+    p.disc.x = sim.ball.x - 40;
+    p.disc.y = sim.ball.y;
+    sim.setInput(1, INPUT_KICK);
+    sim.step();
+    sim.setInput(1, 0);
+    sim.step();
+    expect(p.armed).toBeGreaterThan(0);
+    placeAtBall(sim);
+    const events: SimEvent[] = [];
+    sim.step(events);
+    expect(events.some((e) => e.type === 'kick')).toBe(true);
+  });
+
+  it('slows the player while charging (original kicking acceleration)', () => {
+    const run = (bits: number) => {
+      const sim = setup();
+      const p = sim.getPlayer(1)!;
+      p.disc.y = 150;
+      for (let i = 0; i < 30; i++) {
+        sim.setInput(1, bits);
+        sim.step();
+      }
+      return p.disc.xspeed;
+    };
+    expect(run(INPUT_RIGHT | INPUT_KICK)).toBeLessThan(run(INPUT_RIGHT));
+  });
+});
+
+describe('dash', () => {
+  it('boosts in the input direction and then cools down', () => {
+    const sim = setup();
+    const p = sim.getPlayer(1)!;
+    p.disc.y = 150;
+    const events: SimEvent[] = [];
+    sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
+    sim.step(events);
+    expect(events.filter((e) => e.type === 'dash')).toHaveLength(1);
+    expect(p.disc.xspeed).toBeGreaterThan(DEFAULT_SETTINGS.dashImpulse * 0.9);
+    expect(p.dashCd).toBe(DEFAULT_SETTINGS.dashCooldownTicks);
+    // Holding or re-pressing during cooldown does nothing.
+    sim.setInput(1, INPUT_RIGHT);
+    sim.step();
+    sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
+    sim.step(events);
+    expect(events.filter((e) => e.type === 'dash')).toHaveLength(1);
+    for (let i = 0; i < DEFAULT_SETTINGS.dashCooldownTicks; i++) {
+      sim.setInput(1, 0);
+      sim.step();
+    }
+    sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
+    sim.step(events);
+    expect(events.filter((e) => e.type === 'dash')).toHaveLength(2);
+  });
+});
+
+describe('scoring', () => {
+  it('detects a goal and credits the scorer', () => {
+    const sim = setup();
+    sim.addPlayer(2, BLUE);
+    sim.resetPositions();
+    const events: SimEvent[] = [];
+    // Shoot from just in front of the blue goal.
+    sim.ball.x = 500;
+    sim.ball.y = 0;
+    placeAtBall(sim);
+    sim.setInput(1, INPUT_KICK);
+    sim.step(events);
+    sim.setInput(1, 0);
+    sim.step(events); // kick, kickoff -> playing
+    expect(sim.phase).toBe(PHASE_PLAYING);
+    for (let i = 0; i < 60 && sim.phase === PHASE_PLAYING; i++) sim.step(events);
+    expect(sim.phase).toBe(PHASE_GOAL);
+    expect(sim.red).toBe(1);
+    const goal = events.find((e) => e.type === 'goal');
+    expect(goal).toMatchObject({ team: RED, scorer: 1, ownGoal: false });
+  });
+
+  it('round-trips snapshots exactly', () => {
+    const a = setup();
+    a.addPlayer(2, BLUE);
+    for (let i = 0; i < 50; i++) {
+      a.setInput(1, INPUT_RIGHT | (i % 20 < 10 ? INPUT_KICK : 0));
+      a.setInput(2, i % 30 === 0 ? INPUT_DASH : 0);
+      a.step();
+    }
+    const b = new Simulation(futsal, { ...DEFAULT_SETTINGS });
+    b.load(JSON.parse(JSON.stringify(a.snapshot())));
+    for (let i = 0; i < 200; i++) {
+      for (const s of [a, b]) {
+        s.setInput(1, i % 7 < 4 ? INPUT_RIGHT | INPUT_KICK : INPUT_DASH);
+        s.setInput(2, INPUT_RIGHT);
+        s.step();
+      }
+    }
+    expect(b.snapshot()).toEqual(a.snapshot());
+  });
+});

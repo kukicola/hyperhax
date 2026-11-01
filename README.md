@@ -1,1 +1,54 @@
-# hyperhax
+# HyperHax
+
+A modern take on HaxBall: the same disc physics and movement, plus **charged shots**, a **dash**, gamepad support and a lot more juice.
+Server and client are both TypeScript.
+
+## Quick start
+
+```bash
+npm install
+npm run dev        # server on :8787 + Vite client on http://localhost:5173
+```
+
+Production (one port, the server also serves the built client):
+
+```bash
+npm run build
+PORT=8787 npm start   # open http://<host>:8787
+```
+
+Other scripts: `npm test` (vitest), `npm run typecheck`.
+
+## Gameplay
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Move | WASD / arrows | Left stick (snapped to 8 directions) / D-pad |
+| Kick, hold to charge | Space / X / K | A / X / RT |
+| Dash | Shift / Z / L | B / LB / RB / LT |
+| Chat | Enter | |
+| Room menu | Esc | Start |
+
+- **Charged kick**: the kick happens when you *release* the button. A tap is a soft touch (50% of the map's
+  `kickStrength`), holding for ~0.7s winds up to 140%. While you hold kick you move with the map's
+  `kickingAcceleration`/`kickingDamping`, like holding kick in the original. If the ball isn't in reach when you
+  release, the shot still fires if it arrives within a short grace window.
+- **Dash**: adds a burst of speed in the direction you're holding (or the direction you're already moving), with a 3s cooldown.
+- The room admin can tune all of this (charge time, tap/full power, grace window, dash cooldown and strength) under
+  *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
+- Stadiums: **Futsal x3** (default) and **Classic** are built in; admins can load any HaxBall `.hbs` file.
+
+## Architecture
+
+```
+packages/shared   physics, .hbs parser, deterministic game simulation, protocol (msgpack)
+packages/server   Node + ws: lobby, rooms, authoritative 60 Hz simulation
+packages/client   Vite + React + Tailwind UI, PixiJS renderer, GSAP, canvas-confetti, ZzFX sound
+```
+
+- **Physics** (`shared/src/physics.ts`) follows the original game's collision order and formulas. It is checked to be
+  bit-identical to an independent HaxBall reimplementation over 20k steps on the Futsal map.
+- **Netcode**: the server is authoritative and sends a full snapshot every tick. The client predicts its own player
+  by replaying unacknowledged inputs on top of the newest snapshot (other players are extrapolated with their last
+  input, like the original). Corrections are smoothed out visually, and the client nudges its tick rate so the server's
+  input queue stays short but never runs empty.

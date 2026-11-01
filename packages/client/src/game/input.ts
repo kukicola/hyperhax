@@ -1,0 +1,121 @@
+import { INPUT_DASH, INPUT_DOWN, INPUT_KICK, INPUT_LEFT, INPUT_RIGHT, INPUT_UP } from '@hyperhax/shared';
+
+export const KEY_BINDINGS = {
+  up: ['ArrowUp', 'KeyW'],
+  down: ['ArrowDown', 'KeyS'],
+  left: ['ArrowLeft', 'KeyA'],
+  right: ['ArrowRight', 'KeyD'],
+  kick: ['Space', 'KeyX', 'KeyK'],
+  dash: ['ShiftLeft', 'ShiftRight', 'KeyZ', 'KeyL'],
+} as const;
+
+const BIT: Record<keyof typeof KEY_BINDINGS, number> = {
+  up: INPUT_UP,
+  down: INPUT_DOWN,
+  left: INPUT_LEFT,
+  right: INPUT_RIGHT,
+  kick: INPUT_KICK,
+  dash: INPUT_DASH,
+};
+
+const KEY_TO_BIT = new Map<string, number>();
+for (const [action, codes] of Object.entries(KEY_BINDINGS)) {
+  for (const code of codes) KEY_TO_BIT.set(code, BIT[action as keyof typeof KEY_BINDINGS]);
+}
+
+// Standard gamepad layout.
+const PAD_KICK = [0, 2, 7]; // A / X / RT
+const PAD_DASH = [1, 4, 5, 6]; // B / LB / RB / LT
+const PAD_START = 9;
+const STICK_DEADZONE = 0.4;
+
+const isTyping = (el: Element | null) =>
+  !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el as HTMLElement).isContentEditable);
+
+/** Combines keyboard and every connected gamepad into the per-tick input bits. */
+export class InputManager {
+  private keys = new Set<string>();
+  private startWasDown = false;
+  onStart: (() => void) | null = null;
+  onGamepadChange: ((name: string | null) => void) | null = null;
+
+  constructor() {
+    window.addEventListener('keydown', this.keydown);
+    window.addEventListener('keyup', this.keyup);
+    window.addEventListener('blur', this.clear);
+    window.addEventListener('gamepadconnected', this.padChange);
+    window.addEventListener('gamepaddisconnected', this.padChange);
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.keydown);
+    window.removeEventListener('keyup', this.keyup);
+    window.removeEventListener('blur', this.clear);
+    window.removeEventListener('gamepadconnected', this.padChange);
+    window.removeEventListener('gamepaddisconnected', this.padChange);
+  }
+
+  private keydown = (e: KeyboardEvent) => {
+    if (isTyping(document.activeElement)) return;
+    const bit = KEY_TO_BIT.get(e.code);
+    if (bit === undefined) return;
+    e.preventDefault();
+    this.keys.add(e.code);
+  };
+
+  private keyup = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private clear = () => this.keys.clear();
+
+  private padChange = () => {
+    const pad = this.pads()[0];
+    this.onGamepadChange?.(pad ? pad.id.replace(/\s*\(.*\)\s*/g, ' ').trim() || 'Gamepad' : null);
+  };
+
+  private pads(): Gamepad[] {
+    return (navigator.getGamepads?.() ?? []).filter((p): p is Gamepad => !!p && p.connected);
+  }
+
+  poll(): number {
+    let bits = 0;
+    if (!isTyping(document.activeElement)) {
+      for (const code of this.keys) bits |= KEY_TO_BIT.get(code) ?? 0;
+    } else {
+      this.keys.clear();
+    }
+    let start = false;
+    for (const pad of this.pads()) {
+      const b = (i: number) => !!pad.buttons[i]?.pressed;
+      if (b(12)) bits |= INPUT_UP;
+      if (b(13)) bits |= INPUT_DOWN;
+      if (b(14)) bits |= INPUT_LEFT;
+      if (b(15)) bits |= INPUT_RIGHT;
+      const x = pad.axes[0] ?? 0;
+      const y = pad.axes[1] ?? 0;
+      if (Math.hypot(x, y) > STICK_DEADZONE) {
+        // Snap the stick to 8 directions: movement in the original game is digital.
+        const octant = Math.round(Math.atan2(y, x) / (Math.PI / 4));
+        const dirs = [INPUT_RIGHT, INPUT_RIGHT | INPUT_DOWN, INPUT_DOWN, INPUT_DOWN | INPUT_LEFT, INPUT_LEFT];
+        const neg = [INPUT_RIGHT, INPUT_RIGHT | INPUT_UP, INPUT_UP, INPUT_UP | INPUT_LEFT, INPUT_LEFT];
+        bits |= octant >= 0 ? dirs[octant] : neg[-octant];
+      }
+      if (PAD_KICK.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_KICK;
+      if (PAD_DASH.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_DASH;
+      if (b(PAD_START)) start = true;
+    }
+    if (start && !this.startWasDown) this.onStart?.();
+    this.startWasDown = start;
+    if ((bits & INPUT_UP) && (bits & INPUT_DOWN)) bits &= ~(INPUT_UP | INPUT_DOWN);
+    if ((bits & INPUT_LEFT) && (bits & INPUT_RIGHT)) bits &= ~(INPUT_LEFT | INPUT_RIGHT);
+    return bits;
+  }
+
+  rumble(strong: number, weak: number, duration: number): void {
+    for (const pad of this.pads()) {
+      const act = (pad as Gamepad & { vibrationActuator?: GamepadHapticActuator }).vibrationActuator;
+      act?.playEffect?.('dual-rumble', { duration, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {});
+    }
+  }
+}

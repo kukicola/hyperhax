@@ -1,0 +1,209 @@
+import { randomBytes } from 'node:crypto';
+import {
+  BUILTIN_MAPS,
+  decode,
+  encode,
+  MAX_AVATAR,
+  MAX_CHAT,
+  MAX_MAP_BYTES,
+  MAX_NAME,
+  MAX_ROOM_NAME,
+  parseStadium,
+  PROTOCOL_VERSION,
+  type ClientMessage,
+  type TeamId,
+} from '@hyperhax/shared';
+import type { WebSocket } from 'ws';
+import { Conn } from './conn';
+import { Room } from './room';
+
+const MAX_ROOMS = 50;
+const INPUT_MASK = 63;
+
+const clean = (s: unknown, max: number): string =>
+  typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
+
+/** Truncates by code points so emoji avatars are not split. */
+const cleanAvatar = (s: unknown): string => Array.from(clean(s, 16)).slice(0, MAX_AVATAR).join('');
+
+export class Lobby {
+  readonly rooms = new Map<string, Room>();
+  readonly conns = new Set<Conn>();
+  private roomsDirty = false;
+
+  connect(ws: WebSocket): void {
+    const c = new Conn(ws);
+    this.conns.add(c);
+    c.send({ t: 'welcome', id: c.id });
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) return;
+      let msg: ClientMessage;
+      try {
+        msg = decode<ClientMessage>(data as Buffer);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      try {
+        this.handle(c, msg);
+      } catch (e) {
+        console.error('message handling failed', e);
+      }
+    });
+    ws.on('close', () => {
+      c.room?.leave(c);
+      this.conns.delete(c);
+    });
+  }
+
+  private handle(c: Conn, msg: ClientMessage): void {
+    if (msg.t === 'i') {
+      if (!c.room?.sim || typeof msg.s !== 'number' || typeof msg.b !== 'number') return;
+      if (msg.s <= c.ack || (c.inputs.length && msg.s <= c.inputs[c.inputs.length - 1].s)) return;
+      // A client far behind (e.g. a backgrounded tab flushing) must not flood the queue.
+      if (c.inputs.length > 120) c.inputs.splice(0, c.inputs.length - 60);
+      c.inputs.push({ s: msg.s, b: msg.b & INPUT_MASK });
+      return;
+    }
+    if (msg.t === 'pong') {
+      if (typeof msg.ts === 'number') c.ping = Math.max(0, Math.round(Date.now() - msg.ts));
+      return;
+    }
+    if (msg.t === 'hello' || msg.t === 'profile') {
+      if (msg.t === 'hello' && msg.v !== PROTOCOL_VERSION) {
+        c.send({ t: 'error', message: 'Your client is out of date, please refresh the page.' });
+        return;
+      }
+      c.name = clean(msg.name, MAX_NAME) || `Player ${c.id}`;
+      c.avatar = cleanAvatar(msg.avatar);
+      c.hello = true;
+      if (msg.t === 'hello') c.send({ t: 'rooms', rooms: this.roomList() });
+      else c.room?.broadcastState();
+      return;
+    }
+    if (!c.hello) return;
+
+    const room = c.room;
+    switch (msg.t) {
+      case 'listRooms':
+        c.send({ t: 'rooms', rooms: this.roomList() });
+        return;
+      case 'createRoom': {
+        if (room) room.leave(c);
+        if (this.rooms.size >= MAX_ROOMS) return c.send({ t: 'error', message: 'Too many rooms, try again later.' });
+        const id = randomBytes(4).toString('hex');
+        const name = clean(msg.name, MAX_ROOM_NAME) || `${c.name}'s room`;
+        const maxPlayers = Math.min(30, Math.max(2, Math.round(Number(msg.maxPlayers) || 12)));
+        const r = new Room(id, name, clean(msg.password, 64), maxPlayers, () => this.markRoomsDirty());
+        this.rooms.set(id, r);
+        r.join(c);
+        return;
+      }
+      case 'joinRoom': {
+        const r = this.rooms.get(String(msg.id));
+        if (!r) return c.send({ t: 'error', message: 'That room no longer exists.' });
+        if (r === room) return;
+        if (r.password && r.password !== msg.password) return c.send({ t: 'error', message: 'Wrong password.' });
+        if (r.members.length >= r.maxPlayers) return c.send({ t: 'error', message: 'The room is full.' });
+        room?.leave(c);
+        r.join(c);
+        return;
+      }
+      default:
+        break;
+    }
+
+    if (!room) return;
+    const admin = room.isAdmin(c);
+    switch (msg.t) {
+      case 'leaveRoom':
+        room.leave(c);
+        c.send({ t: 'rooms', rooms: this.roomList() });
+        break;
+      case 'chat': {
+        const text = clean(msg.text, MAX_CHAT);
+        if (text && c.allowChat()) room.chat(c, text);
+        break;
+      }
+      case 'setTeam':
+        if ([0, 1, 2].includes(msg.team)) room.setTeam(c, Number(msg.id), msg.team as TeamId);
+        break;
+      case 'start':
+        if (admin) room.start();
+        break;
+      case 'stop':
+        if (admin) room.stop();
+        break;
+      case 'pause':
+        if (admin) room.togglePause();
+        break;
+      case 'settings':
+        if (admin && msg.settings && typeof msg.settings === 'object') room.updateSettings(msg.settings, msg.teamsLocked);
+        break;
+      case 'randomize':
+        if (admin) room.randomize();
+        break;
+      case 'setMap': {
+        const map = BUILTIN_MAPS.find((m) => m.id === msg.id);
+        if (admin && map) room.setMap(map.id, map.source, parseStadium(map.source));
+        break;
+      }
+      case 'uploadMap': {
+        if (!admin || typeof msg.source !== 'string') break;
+        if (msg.source.length > MAX_MAP_BYTES) {
+          c.send({ t: 'error', message: 'Stadium file is too big.' });
+          break;
+        }
+        try {
+          room.setMap('custom', msg.source, parseStadium(msg.source));
+        } catch (e) {
+          c.send({ t: 'error', message: `Could not load stadium: ${(e as Error).message}` });
+        }
+        break;
+      }
+      case 'kickPlayer': {
+        const target = room.members.find((m) => m.id === msg.id);
+        if (admin && target && target !== c) {
+          room.leave(target, 'kicked by admin');
+          target.send({ t: 'rooms', rooms: this.roomList() });
+        }
+        break;
+      }
+      case 'giveAdmin':
+        if (admin && room.members.some((m) => m.id === msg.id)) {
+          room.adminId = Number(msg.id);
+          room.broadcastState();
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  roomList() {
+    return [...this.rooms.values()].map((r) => r.summary());
+  }
+
+  markRoomsDirty(): void {
+    this.roomsDirty = true;
+  }
+
+  /** Removes empty rooms and pushes the room list to everyone in the lobby. */
+  flushRooms(): void {
+    for (const [id, r] of this.rooms) if (r.empty) this.rooms.delete(id);
+    if (!this.roomsDirty) return;
+    this.roomsDirty = false;
+    const data = encode({ t: 'rooms', rooms: this.roomList() });
+    for (const c of this.conns) if (!c.room && c.hello) c.sendRaw(data);
+  }
+
+  pingAll(): void {
+    const ts = Date.now();
+    const data = encode({ t: 'ping', ts });
+    for (const c of this.conns) c.sendRaw(data);
+    for (const r of this.rooms.values()) {
+      r.broadcast({ t: 'pings', pings: r.members.map((m) => [m.id, m.ping]) });
+    }
+  }
+}
+

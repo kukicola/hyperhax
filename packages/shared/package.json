@@ -1,0 +1,13 @@
+{
+  "name": "@hyperhax/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "json5": "^2.2.3",
+    "msgpackr": "^2.1.3"
+  }
+}
