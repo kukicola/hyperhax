@@ -1,7 +1,8 @@
-import { isCurved, PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
+import { PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
 import gsap from 'gsap';
 import { ShockwaveFilter } from 'pixi-filters';
 import { Application, ColorMatrixFilter, Container, Graphics, Sprite, Text, Texture, type Filter } from 'pixi.js';
+import { BLUE_GLOW, discLook, drawPitchLines, pitchTexture, postTeam, RED_GLOW } from './pitch';
 import type { GameSession, Vec } from './session';
 
 export const TEAM_COLORS: Record<number, number> = { 1: 0xff4d63, 2: 0x3d9bff };
@@ -167,13 +168,30 @@ export class Renderer {
     for (const g of this.mapDiscs) g.destroy();
     this.mapDiscs = stadium.discs.map((d, i) => {
       const c = new Container();
+      c.position.set(d.x, d.y);
+      if (d.radius <= 0) return c;
       const g = new Graphics();
-      c.addChild(g);
-      if (d.radius > 0) {
+      const look = discLook(d, i);
+      if (look === 'post') {
+        const color = postTeam(stadium, d) === 1 ? RED_GLOW : BLUE_GLOW;
+        const glow = new Sprite(this.glowTex);
+        glow.anchor.set(0.5);
+        glow.blendMode = 'add';
+        glow.tint = color;
+        glow.alpha = 0.55;
+        glow.width = glow.height = d.radius * 7;
+        g.circle(0, 0, d.radius).fill({ color: 0x0b1020 }).stroke({ width: 2, color });
+        g.circle(0, 0, d.radius * 0.45).fill({ color: 0xffffff, alpha: 0.9 });
+        c.addChild(glow, g);
+      } else if (look === 'marker') {
+        g.circle(0, 0, Math.min(d.radius, 3)).fill({ color: 0xffffff, alpha: 0.55 });
+        c.addChild(g);
+      } else {
         g.circle(0, 0, d.radius);
         if (d.color >= 0) g.fill({ color: d.color });
         g.stroke({ width: 2, color: 0x000000, alpha: 0.9 });
-        if (i === 0) {
+        c.addChild(g);
+        if (look === 'ball') {
           // Subtle shading so the ball reads as a sphere.
           const shade = new Sprite(this.shadeTex);
           shade.anchor.set(0.5);
@@ -181,7 +199,6 @@ export class Renderer {
           c.addChild(shade);
         }
       }
-      c.position.set(d.x, d.y);
       return c;
     });
     // Ball on top of everything else.
@@ -191,110 +208,20 @@ export class Renderer {
   }
 
   private buildField(s: Stadium): void {
-    const bg = s.bg;
+    const pad = 600;
     const outer = new Graphics();
-    const pad = 400;
-    const outerColor = bg.type === 'grass' ? 0x2c5530 : bg.type === 'hockey' ? 0x232b38 : bg.color;
-    outer.rect(-s.width - pad, -s.height - pad, 2 * (s.width + pad), 2 * (s.height + pad)).fill({ color: outerColor });
+    outer.rect(-s.width - pad, -s.height - pad, 2 * (s.width + pad), 2 * (s.height + pad)).fill({ color: s.bg.type === 'grass' ? 0x06120b : 0x070b16 });
     this.fieldLayer.addChild(outer);
-
-    if (bg.type === 'none' || bg.width <= 0 || bg.height <= 0) return;
-    const w = bg.width;
-    const h = bg.height;
-    const ppu = Math.min(3, 4096 / (2 * w), 4096 / (2 * h));
-    const tex = canvasTexture(Math.ceil(2 * w * ppu), Math.ceil(2 * h * ppu), (c) => {
-      const W = c.canvas.width;
-      const H = c.canvas.height;
-      if (bg.type === 'grass') {
-        const stripes = 14;
-        for (let i = 0; i < stripes; i++) {
-          c.fillStyle = i % 2 ? '#3f8a45' : '#459650';
-          c.fillRect((i * W) / stripes, 0, W / stripes + 1, H);
-        }
-      } else {
-        const g = c.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, '#596a80');
-        g.addColorStop(0.5, '#617390');
-        g.addColorStop(1, '#566679');
-        c.fillStyle = g;
-        c.fillRect(0, 0, W, H);
-        // Court boards.
-        c.strokeStyle = 'rgba(255,255,255,0.035)';
-        c.lineWidth = 1;
-        const step = 36 * ppu;
-        for (let x = 0; x < W; x += step) {
-          c.beginPath();
-          c.moveTo(x, 0);
-          c.lineTo(x, H);
-          c.stroke();
-        }
-      }
-      // Grain.
-      for (let i = 0; i < (W * H) / 220; i++) {
-        c.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.035)';
-        c.fillRect(Math.random() * W, Math.random() * H, 2, 2);
-      }
-      // Vignette.
-      const v = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.7);
-      v.addColorStop(0, 'rgba(0,0,0,0)');
-      v.addColorStop(1, 'rgba(0,0,0,0.28)');
-      c.fillStyle = v;
-      c.fillRect(0, 0, W, H);
-      // Center light.
-      const l = c.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.min(W, H) * 0.6);
-      l.addColorStop(0, 'rgba(255,255,255,0.08)');
-      l.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = l;
-      c.fillRect(0, 0, W, H);
-    });
-    const field = new Sprite(tex);
-    field.position.set(-w, -h);
-    field.width = 2 * w;
-    field.height = 2 * h;
-    if (bg.cornerRadius > 0) {
-      const mask = new Graphics().roundRect(-w, -h, 2 * w, 2 * h, bg.cornerRadius).fill({ color: 0xffffff });
-      this.fieldLayer.addChild(mask);
-      field.mask = mask;
-    }
+    const pitch = pitchTexture(s);
+    const field = new Sprite(pitch.texture);
+    field.position.set(pitch.x, pitch.y);
+    field.width = pitch.w;
+    field.height = pitch.h;
     this.fieldLayer.addChild(field);
   }
 
   private buildLines(s: Stadium): void {
-    const g = this.lines;
-    g.clear();
-    const bg = s.bg;
-    const w = bg.width;
-    const h = bg.height;
-    if (bg.type === 'grass' && w > 0) {
-      g.roundRect(-w, -h, 2 * w, 2 * h, bg.cornerRadius).stroke({ width: 3, color: 0xc7e6bd });
-      g.moveTo(0, -h).lineTo(0, h).stroke({ width: 3, color: 0xc7e6bd });
-      if (bg.kickOffRadius > 0) g.circle(0, 0, bg.kickOffRadius).stroke({ width: 3, color: 0xc7e6bd });
-    } else if (bg.type === 'hockey' && w > 0) {
-      g.roundRect(-w, -h, 2 * w, 2 * h, bg.cornerRadius).stroke({ width: 3, color: 0xe9cc6e });
-      for (let y = -h; y < h; y += 30) g.moveTo(0, y).lineTo(0, Math.min(h, y + 15));
-      g.stroke({ width: 3, color: 0xe9cc6e });
-      const goalX = bg.goalLine < bg.cornerRadius ? 0 : w - bg.goalLine;
-      if (bg.kickOffRadius > 0) {
-        g.arc(0, 0, bg.kickOffRadius, -Math.PI / 2, Math.PI / 2).stroke({ width: 3, color: 0x85acf3 });
-        g.arc(0, 0, bg.kickOffRadius, -Math.PI / 2, Math.PI / 2, true).stroke({ width: 3, color: 0xe18977 });
-      }
-      if (goalX !== 0) {
-        g.moveTo(goalX, -h).lineTo(goalX, h).stroke({ width: 3, color: 0x85acf3 });
-        g.moveTo(-goalX, -h).lineTo(-goalX, h).stroke({ width: 3, color: 0xe18977 });
-      }
-    }
-    for (const seg of s.segments) {
-      if (!seg.vis || seg.color < 0) continue;
-      const a = s.vertices[seg.v0];
-      const b = s.vertices[seg.v1];
-      if (isCurved(seg)) {
-        g.moveTo(a.x, a.y);
-        g.arc(seg.centerX, seg.centerY, seg.radius, Math.atan2(a.y - seg.centerY, a.x - seg.centerX), Math.atan2(b.y - seg.centerY, b.x - seg.centerX));
-      } else {
-        g.moveTo(a.x, a.y).lineTo(b.x, b.y);
-      }
-      g.stroke({ width: 3, color: seg.color, cap: 'round' });
-    }
+    drawPitchLines(this.lines, s);
   }
 
   private playerView(id: number): PlayerView {

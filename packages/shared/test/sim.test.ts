@@ -60,6 +60,38 @@ describe('stadium parsing', () => {
   });
 });
 
+describe('futsal x2', () => {
+  const x3 = parseStadium(BUILTIN_MAPS.find((m) => m.id === 'futsal-x3')!.source);
+  const x2 = parseStadium(BUILTIN_MAPS.find((m) => m.id === 'futsal-x2')!.source);
+
+  it('is smaller but keeps physics and the margins beyond the pitch', () => {
+    expect(BUILTIN_MAPS.map((m) => m.id)).toEqual(['futsal-x3', 'futsal-x2']);
+    expect(x2.bg.width).toBeLessThan(x3.bg.width);
+    expect(x2.playerPhysics).toEqual(x3.playerPhysics);
+    expect(x2.discs[0]).toEqual(x3.discs[0]);
+    // Goal line sits the same distance behind the pitch edge, run-off is the same size.
+    expect(x2.goals[1].p0x - x2.bg.width).toBeCloseTo(x3.goals[1].p0x - x3.bg.width);
+    expect(x2.width - x2.bg.width).toBeCloseTo(x3.width - x3.bg.width);
+    expect(x2.height - x2.bg.height).toBeCloseTo(x3.height - x3.bg.height);
+    expect(Math.abs(x2.goals[0].p1y - x2.goals[0].p0y)).toBeCloseTo(120);
+  });
+
+  it('scores goals on both maps', () => {
+    for (const stadium of [x3, x2]) {
+      const sim = new Simulation(stadium, { ...DEFAULT_SETTINGS });
+      sim.addPlayer(1, RED);
+      sim.resetPositions();
+      sim.ball.x = stadium.bg.width - 50;
+      placeAtBall(sim);
+      sim.setInput(1, INPUT_KICK);
+      sim.step();
+      sim.setInput(1, 0);
+      for (let i = 0; i < 80 && sim.red === 0; i++) sim.step();
+      expect(sim.red).toBe(1);
+    }
+  });
+});
+
 describe('charged kick', () => {
   it('does not kick while the button is held', () => {
     const sim = setup();
