@@ -47,9 +47,6 @@ interface Ring {
   width: number;
 }
 
-/** Most pixels the canvas renders per frame (about a 13" MacBook screen); bigger windows render at lower density. */
-const PIXEL_BUDGET = 4_500_000;
-
 const FONT = '"Chakra Petch", "Inter Variable", system-ui, sans-serif';
 
 function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): Texture {
@@ -129,18 +126,24 @@ export class Renderer {
   private dashReady = true;
   private tmp: Vec = { x: 0, y: 0 };
   private destroyed = false;
+  private parent!: HTMLElement;
   shakeEnabled = true;
   /** Pixels per world unit; 0 = fit the whole stadium. */
   zoom = 0;
   effectsEnabled = true;
 
   async init(parent: HTMLElement): Promise<void> {
+    this.parent = parent;
     await this.app.init({
-      resizeTo: parent,
+      width: Math.max(1, parent.clientWidth),
+      height: Math.max(1, parent.clientHeight),
+      // We render ourselves at the end of draw(), right after any resize, so a resized
+      // (and therefore cleared) canvas is never shown blank.
+      autoStart: false,
       // MSAA on a retina-sized canvas is costly and barely visible; the court is pre-rendered with it anyway.
       antialias: (window.devicePixelRatio || 1) < 2,
       background: 0x070b16,
-      resolution: this.targetResolution(parent.clientWidth, parent.clientHeight),
+      resolution: this.targetResolution(),
       autoDensity: true,
       preference: 'webgl',
     });
@@ -149,6 +152,13 @@ export class Renderer {
       return;
     }
     parent.appendChild(this.app.canvas);
+    // If the browser resets the GPU context (e.g. low GPU memory), the baked court is lost: redo it.
+    this.app.canvas.addEventListener('webglcontextlost', () => console.warn('[hyperhax] WebGL context lost'));
+    this.app.canvas.addEventListener('webglcontextrestored', () => {
+      console.warn('[hyperhax] WebGL context restored');
+      this.bakedScale = 0;
+      this.filterKey = '';
+    });
     this.stage = this.app.stage;
     this.glowTex = radial(128, [
       [0, 'rgba(255,255,255,1)'],
@@ -250,7 +260,8 @@ export class Renderer {
     const h = 2 * s.height;
     const maxSize = Math.min(8192, (this.app.renderer as { gl?: WebGLRenderingContext }).gl?.getParameter(0x0d33) ?? 8192);
     const res = Math.min(scale * this.app.renderer.resolution, maxSize / Math.max(w, h));
-    const tex = RenderTexture.create({ width: w, height: h, resolution: res, antialias: true });
+    // MSAA only where it shows: at 2x density and above it is invisible but costs 4x the memory.
+    const tex = RenderTexture.create({ width: w, height: h, resolution: res, antialias: res < 2 });
     this.staticRoot.position.set(s.width, s.height);
     this.app.renderer.render({ container: this.staticRoot, target: tex, clear: true });
     const old = this.staticSprite.texture;
@@ -260,20 +271,19 @@ export class Renderer {
     this.bakedScale = scale;
   }
 
-  /** Pixel density for a canvas of this CSS size: device density, but at most PIXEL_BUDGET pixels in total. */
-  private targetResolution(cssW: number, cssH: number): number {
+  /** Full device pixel density, lowered by the automatic fallback if frames run late. */
+  private targetResolution(): number {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const area = Math.max(1, cssW * cssH);
-    const budget = Math.min(dpr, Math.sqrt(PIXEL_BUDGET / area));
-    return Math.max(Math.min(dpr, 0.5), budget * this.dynamicScale);
+    return Math.max(Math.min(dpr, 0.5), dpr * this.dynamicScale);
   }
 
   /**
-   * Keeps the frame rate at the display's refresh rate: applies the pixel budget when the
-   * window size changes, and lowers the resolution a step if frames keep running late.
+   * Keeps the frame rate at the display's refresh rate: starts at full density after each
+   * window size change and lowers the resolution a step if frames keep running late.
    */
-  private adaptResolution(frameMs: number, now: number): void {
-    const { width, height } = this.app.screen;
+  private adaptResolution(frameMs: number, now: number, width: number, height: number): void {
+    // The element's own size: what Pixi reports back after a resize can be rounded differently
+    // and must not count as a window change (it would reset the fallback in a loop).
     const sizeKey = `${width}x${height}`;
     if (sizeKey !== this.sizeKey) {
       this.sizeKey = sizeKey;
@@ -295,17 +305,19 @@ export class Renderer {
         this.recent.length = 0;
         if (now - this.lastAdapt > 1000) this.refreshMs = Math.min(this.refreshMs, p10 * 1.03);
       }
-      if (this.frameAvg > this.refreshMs * 1.25 && this.dynamicScale > 0.6) {
+      // Settle for a moment after any change (re-render of the court, new size) before judging.
+      const settling = now - this.lastAdapt < 2000;
+      if (!settling && this.frameAvg > this.refreshMs * 1.35 && this.dynamicScale > 0.6) {
         if (!this.slowSince) this.slowSince = now;
-        else if (now - this.slowSince > 1500) {
-          this.dynamicScale = Math.max(0.6, this.dynamicScale * 0.85);
+        else if (now - this.slowSince > 3000) {
+          this.dynamicScale = Math.max(0.6, this.dynamicScale * 0.8);
           this.slowSince = 0;
           this.lastAdapt = now;
           this.frameAvg = this.refreshMs;
         }
       } else this.slowSince = 0;
     }
-    const target = this.targetResolution(width, height);
+    const target = this.targetResolution();
     if (Math.abs(target - this.app.renderer.resolution) > 0.02) {
       this.app.renderer.resize(width, height, target);
       this.bakedScale = 0;
@@ -440,10 +452,13 @@ export class Renderer {
   draw(session: GameSession, meta: Map<number, PlayerMeta>, myId: number): void {
     if (!this.stage || !this.stadium) return;
     const now = performance.now();
+    const pw = Math.max(1, this.parent.clientWidth);
+    const ph = Math.max(1, this.parent.clientHeight);
+    if (pw !== this.app.screen.width || ph !== this.app.screen.height) this.app.renderer.resize(pw, ph, this.app.renderer.resolution);
     const rawDt = this.lastTime ? now - this.lastTime : 16;
     const dt = Math.min(100, rawDt);
     this.lastTime = now;
-    this.adaptResolution(rawDt, now);
+    this.adaptResolution(rawDt, now, pw, ph);
     const sim = session.playing ? session.sim : null;
     const pos = this.tmp;
 
@@ -503,6 +518,7 @@ export class Renderer {
       this.stage.filterArea = filters.length ? this.app.screen : null!;
       this.stage.filters = filters.length ? filters : null!;
     }
+    this.app.render();
   }
 
   private drawPlayer(p: SimPlayer, m: PlayerMeta | undefined, x: number, y: number, isMe: boolean, dt: number, chargeTicks: number, dashCd: number): void {

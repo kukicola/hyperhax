@@ -200,8 +200,8 @@ export class Simulation {
     let red = 0;
     let blue = 0;
     this.players = this.players.map((old) => {
+      // Fresh player state: everyone starts the kick-off with dash ready and no charge.
       const p = this.makePlayer(old.id, old.team);
-      p.dashCd = old.dashCd;
       const idx = p.team === RED ? red++ : blue++;
       const points = p.team === RED ? s.redSpawnPoints : s.blueSpawnPoints;
       if (points.length === 0) {

@@ -265,6 +265,18 @@ describe('dash', () => {
   });
 });
 
+describe('kick-off reset', () => {
+  it('makes dash available again', () => {
+    const sim = setup();
+    sim.getPlayer(1)!.disc.y = 150;
+    sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
+    sim.step();
+    expect(sim.getPlayer(1)!.dashCd).toBeGreaterThan(0);
+    sim.resetPositions();
+    expect(sim.getPlayer(1)!.dashCd).toBe(0);
+  });
+});
+
 describe('scoring', () => {
   it('detects a goal and credits the scorer', () => {
     const sim = setup();
