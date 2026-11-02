@@ -40,7 +40,12 @@ export function App() {
   const inRoom = useStore((s) => s.room !== null);
   return (
     <>
-      <div className="app-bg" />
+      {/* The game draws its own background; the animated one would only cost frames behind it. */}
+      {!inRoom && (
+        <div className="app-bg">
+          <div className="app-grid" />
+        </div>
+      )}
       {!name ? <Welcome /> : inRoom ? <RoomScreen /> : <Lobby />}
       <SettingsModal />
       <Toasts />

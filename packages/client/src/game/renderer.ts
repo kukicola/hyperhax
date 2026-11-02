@@ -47,8 +47,8 @@ interface Ring {
   width: number;
 }
 
-/** Most pixels the canvas renders per frame (about a 13" retina screen); bigger windows render at lower density. */
-const PIXEL_BUDGET = 6_000_000;
+/** Most pixels the canvas renders per frame (about a 13" MacBook screen); bigger windows render at lower density. */
+const PIXEL_BUDGET = 4_500_000;
 
 const FONT = '"Chakra Petch", "Inter Variable", system-ui, sans-serif';
 
@@ -95,6 +95,8 @@ export class Renderer {
   private sizeKey = '';
   private frameAvg = 16;
   private refreshMs = Infinity;
+  private recent: number[] = [];
+  private dprSeen = 0;
   private slowSince = 0;
   private lastAdapt = 0;
   private wantedScale = 0;
@@ -172,6 +174,8 @@ export class Renderer {
     // The court, its lines and fixed discs are baked into one texture (see bake()); the
     // containers below are only rendered into it, never drawn per frame.
     this.staticRoot.addChild(this.fieldLayer, this.lines, this.staticDiscs);
+    // The court covers everything behind it: draw it without blending.
+    this.staticSprite.blendMode = 'none';
     this.world.addChild(this.staticSprite, this.under, this.ballGlow, this.discLayer, this.fx);
     this.stage.addChild(this.world);
     if (this.stadium) this.setStadium(this.stadium);
@@ -270,17 +274,27 @@ export class Renderer {
    */
   private adaptResolution(frameMs: number, now: number): void {
     const { width, height } = this.app.screen;
-    const sizeKey = `${width}x${height}x${window.devicePixelRatio}`;
+    const sizeKey = `${width}x${height}`;
     if (sizeKey !== this.sizeKey) {
       this.sizeKey = sizeKey;
       this.dynamicScale = 1;
-      this.refreshMs = Infinity;
       this.slowSince = 0;
     }
-    if (frameMs > 0 && frameMs < 100) {
+    if (window.devicePixelRatio !== this.dprSeen) {
+      // Moved to another display: its refresh rate may differ.
+      this.dprSeen = window.devicePixelRatio;
+      this.refreshMs = Infinity;
+    }
+    if (frameMs > 4 && frameMs < 100) {
       this.frameAvg += (frameMs - this.frameAvg) * 0.05;
-      // The fastest sustained frame interval is the display's refresh period.
-      if (now - this.lastAdapt > 1000) this.refreshMs = Math.min(this.refreshMs, this.frameAvg);
+      this.recent.push(frameMs);
+      if (this.recent.length >= 120) {
+        // Frames land on vsync, so the quickest intervals give the display's refresh period
+        // even when most frames are late. The 10th percentile ignores the odd stray short one.
+        const p10 = [...this.recent].sort((a, b) => a - b)[12];
+        this.recent.length = 0;
+        if (now - this.lastAdapt > 1000) this.refreshMs = Math.min(this.refreshMs, p10 * 1.03);
+      }
       if (this.frameAvg > this.refreshMs * 1.25 && this.dynamicScale > 0.6) {
         if (!this.slowSince) this.slowSince = now;
         else if (now - this.slowSince > 1500) {

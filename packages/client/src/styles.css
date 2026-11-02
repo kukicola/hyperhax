@@ -42,21 +42,29 @@ select {
     var(--color-ink);
 }
 
-.app-bg::after {
-  content: '';
+.app-grid {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+}
+
+/* Moved with a transform so the browser only shifts a layer instead of repainting it. */
+.app-grid::before {
+  content: '';
+  position: absolute;
+  inset: -48px 0 0 -48px;
   background-image:
     linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
   animation: grid-pan 30s linear infinite;
+  will-change: transform;
 }
 
 @keyframes grid-pan {
   to {
-    background-position: 48px 48px;
+    transform: translate(48px, 48px);
   }
 }
 
