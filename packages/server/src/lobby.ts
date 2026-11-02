@@ -3,6 +3,7 @@ import {
   BUILTIN_MAPS,
   decode,
   encode,
+  INPUT_MASK,
   MAX_AVATAR,
   MAX_CHAT,
   MAX_MAP_BYTES,
@@ -18,7 +19,6 @@ import { Conn } from './conn';
 import { Room } from './room';
 
 const MAX_ROOMS = 50;
-const INPUT_MASK = 63;
 
 const clean = (s: unknown, max: number): string =>
   typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
@@ -143,6 +143,9 @@ export class Lobby {
       case 'randomize':
         if (admin) room.randomize();
         break;
+      case 'swapTeams':
+        if (admin) room.swapTeams();
+        break;
       case 'setMap': {
         const map = BUILTIN_MAPS.find((m) => m.id === msg.id);
         if (admin && map) room.setMap(map.id, map.source, parseStadium(map.source));
@@ -170,10 +173,7 @@ export class Lobby {
         break;
       }
       case 'giveAdmin':
-        if (admin && room.members.some((m) => m.id === msg.id)) {
-          room.adminId = Number(msg.id);
-          room.broadcastState();
-        }
+        if (admin) room.giveAdmin(Number(msg.id));
         break;
       default:
         break;

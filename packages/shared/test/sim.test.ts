@@ -5,7 +5,9 @@ import {
   INPUT_DASH,
   INPUT_KICK,
   INPUT_RIGHT,
+  KICK_MARGIN,
   kickPowerFor,
+  packAnalog,
   parseStadium,
   PHASE_GOAL,
   PHASE_KICKOFF,
@@ -143,6 +145,95 @@ describe('charged kick', () => {
       return p.disc.xspeed;
     };
     expect(run(INPUT_RIGHT | INPUT_KICK)).toBeLessThan(run(INPUT_RIGHT));
+  });
+});
+
+describe('kick reach (original margin)', () => {
+  it('kicks the ball as it enters reach while kick is held, before touching', () => {
+    const sim = setup();
+    sim.phase = PHASE_PLAYING;
+    const p = sim.getPlayer(1)!;
+    p.disc.x = -60;
+    const events: SimEvent[] = [];
+    let gapAtKick = -1;
+    for (let i = 0; i < 80 && gapAtKick < 0; i++) {
+      const gap = Math.hypot(sim.ball.x - p.disc.x, sim.ball.y - p.disc.y) - p.disc.radius - sim.ball.radius;
+      sim.setInput(1, INPUT_RIGHT | INPUT_KICK);
+      sim.step(events);
+      if (events.some((e) => e.type === 'kick')) gapAtKick = gap;
+    }
+    expect(gapAtKick).toBeGreaterThan(0);
+    expect(gapAtKick).toBeLessThan(KICK_MARGIN);
+    expect(sim.ball.xspeed).toBeGreaterThan(1);
+  });
+
+  it('does not fire when pressing with the ball already at the feet, fires on release', () => {
+    const sim = setup();
+    placeAtBall(sim);
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 20; i++) {
+      sim.setInput(1, INPUT_KICK);
+      sim.step(events);
+    }
+    expect(events.some((e) => e.type === 'kick')).toBe(false);
+    sim.setInput(1, 0);
+    sim.step(events);
+    expect(events.some((e) => e.type === 'kick')).toBe(true);
+  });
+});
+
+describe('analog input', () => {
+  const terminal = (input: number) => {
+    const sim = setup();
+    sim.phase = PHASE_PLAYING; // no kick-off barrier
+    const p = sim.getPlayer(1)!;
+    p.disc.y = 150;
+    for (let i = 0; i < 300; i++) {
+      sim.setInput(1, input);
+      sim.step();
+      if (p.disc.x > 300) p.disc.x = -300;
+      if (p.disc.y > 200) p.disc.y = -200;
+    }
+    return { vx: p.disc.xspeed, vy: p.disc.yspeed };
+  };
+
+  it('moves slower with a half tilted stick and in any direction', () => {
+    const full = terminal(packAnalog(0, 1, 0)).vx;
+    expect(full).toBeCloseTo(terminal(INPUT_RIGHT).vx, 1);
+    expect(terminal(packAnalog(0, 0.5, 0)).vx).toBeCloseTo(full / 2, 1);
+    const angled = terminal(packAnalog(0, Math.cos(0.3), Math.sin(0.3)));
+    expect(Math.atan2(angled.vy, angled.vx)).toBeCloseTo(0.3, 1);
+  });
+});
+
+describe('ball safety', () => {
+  it('does not tunnel through a wall on a very hard shot', () => {
+    const sim = setup();
+    sim.phase = PHASE_PLAYING;
+    sim.ball.x = 530;
+    sim.ball.y = 160; // beside the goal, the wall at x=550 is a thin segment
+    sim.ball.xspeed = 30;
+    for (let i = 0; i < 5; i++) sim.step();
+    expect(sim.ball.x).toBeLessThan(550);
+  });
+
+  it('drops a ball stuck out of play back onto the pitch', () => {
+    const sim = setup();
+    sim.phase = PHASE_PLAYING;
+    sim.ball.x = 600;
+    sim.ball.y = 160;
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 100; i++) sim.step(events);
+    expect(Math.abs(sim.ball.x)).toBeLessThan(550);
+    expect(events.some((e) => e.type === 'ballReset')).toBe(true);
+  });
+
+  it('can put the ball back on the centre spot', () => {
+    const sim = setup();
+    sim.ball.x = 200;
+    sim.ball.xspeed = 3;
+    sim.resetBall();
+    expect([sim.ball.x, sim.ball.y, sim.ball.xspeed]).toEqual([0, 0, 0]);
   });
 });
 

@@ -1,5 +1,4 @@
 import { PAUSED } from '@hyperhax/shared';
-import { Menu } from 'lucide-react';
 import { useEffect } from 'react';
 import { useStore } from '../store';
 import { Banner } from './Banner';
@@ -8,6 +7,7 @@ import { GameView } from './GameView';
 import { Meters } from './Meters';
 import { RoomPanel } from './RoomPanel';
 import { Scoreboard } from './Scoreboard';
+import { Stats, Toolbar } from './Toolbar';
 
 function PauseOverlay() {
   const hud = useStore((s) => s.hud);
@@ -44,11 +44,8 @@ export function RoomScreen() {
       <Banner />
       <PauseOverlay />
       <Meters />
-      {playing && !showPanel && (
-        <button className="btn btn-ghost glass absolute top-3 right-3 z-20 !p-2.5" onClick={() => useStore.setState({ panelOpen: true })} title="Room (Esc)">
-          <Menu size={18} />
-        </button>
-      )}
+      <Stats />
+      <Toolbar showMenu={playing && !showPanel} />
       {showPanel && <RoomPanel />}
       <Chat dim={playing && !showPanel} />
     </div>

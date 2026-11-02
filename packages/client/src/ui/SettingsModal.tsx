@@ -1,4 +1,4 @@
-import { applyPrefs, saveProfile } from '../client';
+import { applyPrefs, saveProfile, ZOOM_LEVELS, zoomLabel } from '../client';
 import { useStore } from '../store';
 import { Modal, ProfileForm, Slider, Toggle } from './common';
 import { ControlsList } from './Controls';
@@ -27,10 +27,24 @@ export function SettingsModal() {
             }}
           />
           <div className="space-y-3 rounded-2xl border border-white/5 bg-black/20 p-4">
+            <label className="block text-sm">
+              <div className="mb-1 flex justify-between">
+                <span className="text-white/70">Map zoom</span>
+                <span className="text-xs text-white/40">keys = / - / 0</span>
+              </div>
+              <select className="field !py-2" value={prefs.zoom} onChange={(e) => update({ zoom: Number(e.target.value) })}>
+                {ZOOM_LEVELS.map((z) => (
+                  <option key={z} value={z}>
+                    {z === 0 ? 'Fit whole pitch' : `${zoomLabel(z)} · camera follows the ball`}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Slider label="Volume" value={Math.round(prefs.volume * 100)} min={0} max={100} step={1} format={(v) => `${v}%`} onChange={(v) => update({ volume: v / 100 })} />
             <Toggle label="Screen shake" checked={prefs.screenShake} onChange={(v) => update({ screenShake: v })} />
             <Toggle label="Particles & confetti" checked={prefs.effects} onChange={(v) => update({ effects: v })} />
             <Toggle label="Gamepad rumble" checked={prefs.rumble} onChange={(v) => update({ rumble: v })} />
+            <Toggle label="Show FPS and ping" checked={prefs.showStats} onChange={(v) => update({ showStats: v })} />
           </div>
         </div>
         <div>

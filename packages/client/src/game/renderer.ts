@@ -1,4 +1,4 @@
-import { PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
+import { KICK_MARGIN, PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
 import gsap from 'gsap';
 import { ShockwaveFilter } from 'pixi-filters';
 import { Application, ColorMatrixFilter, Container, Graphics, Sprite, Text, Texture, type Filter } from 'pixi.js';
@@ -111,6 +111,8 @@ export class Renderer {
   private tmp: Vec = { x: 0, y: 0 };
   private destroyed = false;
   shakeEnabled = true;
+  /** Pixels per world unit; 0 = fit the whole stadium. */
+  zoom = 0;
   effectsEnabled = true;
 
   async init(parent: HTMLElement): Promise<void> {
@@ -264,15 +266,20 @@ export class Renderer {
     this.players.delete(id);
   }
 
-  private updateCamera(focus: Vec | null): void {
+  private updateCamera(ball: Vec | null, me: Vec | null, dt: number): void {
     const s = this.stadium!;
     const W = this.app.screen.width;
     const H = this.app.screen.height;
-    const top = 76;
-    const bottom = 18;
-    let scale = Math.min((W - 24) / (2 * s.width), (H - top - bottom) / (2 * s.height));
-    if (s.maxViewWidth > 0) scale = Math.max(scale, W / s.maxViewWidth);
-    scale = Math.max(0.45, Math.min(scale, 3));
+    const top = this.zoom > 0 ? 0 : 76;
+    const bottom = this.zoom > 0 ? 0 : 18;
+    let scale: number;
+    if (this.zoom > 0) {
+      scale = this.zoom;
+    } else {
+      scale = Math.min((W - 24) / (2 * s.width), (H - top - bottom) / (2 * s.height));
+      if (s.maxViewWidth > 0) scale = Math.max(scale, W / s.maxViewWidth);
+      scale = Math.max(0.45, Math.min(scale, 3));
+    }
     if (Math.abs(scale * this.textResolution - this.scale * this.textResolution) > 0.01 || this.scale !== scale) {
       this.scale = scale;
       const res = Math.min(4, Math.max(1, scale * (window.devicePixelRatio || 1)));
@@ -286,9 +293,27 @@ export class Renderer {
     }
     const viewW = W / scale;
     const viewH = (H - top - bottom) / scale;
-    const target = focus ?? { x: 0, y: 0 };
-    this.cam.x += (target.x - this.cam.x) * 0.08;
-    this.cam.y += (target.y - this.cam.y) * 0.08;
+    // Like the original: follow the ball, pulled towards our player and never losing them off screen.
+    let tx = 0;
+    let ty = 0;
+    if (me && s.cameraFollow === 'player') {
+      tx = me.x;
+      ty = me.y;
+    } else if (ball) {
+      tx = ball.x;
+      ty = ball.y;
+      if (me) {
+        tx = (tx + me.x) / 2;
+        ty = (ty + me.y) / 2;
+        const mx = Math.max(0, viewW / 2 - 50);
+        const my = Math.max(0, viewH / 2 - 50);
+        tx = Math.max(me.x - mx, Math.min(me.x + mx, tx));
+        ty = Math.max(me.y - my, Math.min(me.y + my, ty));
+      }
+    }
+    const k = 1 - Math.pow(1 - 0.06, dt / 16.67);
+    this.cam.x += (tx - this.cam.x) * k;
+    this.cam.y += (ty - this.cam.y) * k;
     if (viewW >= 2 * s.width) this.cam.x = 0;
     else this.cam.x = Math.max(-s.width + viewW / 2, Math.min(s.width - viewW / 2, this.cam.x));
     if (viewH >= 2 * s.height) this.cam.y = 0;
@@ -340,8 +365,8 @@ export class Renderer {
     }
     const ballR = this.stadium.discs[0]?.radius ?? 10;
     this.ballGlow.position.set(ballX, ballY);
-    this.ballGlow.width = this.ballGlow.height = ballR * (4 + Math.min(ballSpeed, 12) * 0.5);
-    this.ballGlow.alpha = 0.16 + Math.min(ballSpeed / 10, 1) * 0.3;
+    this.ballGlow.width = this.ballGlow.height = ballR * (3.2 + Math.min(ballSpeed, 12) * 0.3);
+    this.ballGlow.alpha = 0.1 + Math.min(ballSpeed / 10, 1) * 0.18;
 
     // Players.
     const seen = new Set<number>();
@@ -357,8 +382,7 @@ export class Renderer {
     for (const id of [...this.players.keys()]) if (!seen.has(id)) this.removePlayerView(id);
 
     // Camera follows the ball (and the local player when the field does not fit).
-    const focus = this.stadium.cameraFollow === 'player' && me ? me : me ? { x: (ballX + me.x) / 2, y: (ballY + me.y) / 2 } : { x: ballX, y: ballY };
-    this.updateCamera(sim ? focus : null);
+    this.updateCamera(sim ? { x: ballX, y: ballY } : null, me, dt);
     this.shakeAmount *= Math.pow(0.86, dt / 16);
 
     this.drawUnderlay(sim ? { x: ballX, y: ballY, r: ballR, speed: ballSpeed } : null, dt);
@@ -401,26 +425,27 @@ export class Renderer {
     const t = p.charging ? Math.min(1, p.charge / Math.max(1, chargeTicks)) : 0;
     const full = t >= 1;
     const pulse = full ? 0.5 + 0.5 * Math.sin(performance.now() / 70) : 0;
-    v.halo.width = v.halo.height = r * (3.2 + t * 1.6 + pulse * 0.6);
-    v.halo.alpha = (isMe ? 0.22 : 0.1) + t * 0.35 + pulse * 0.2;
+    v.halo.width = v.halo.height = r * (3 + t * 1.2 + pulse * 0.4);
+    v.halo.alpha = (isMe ? 0.16 : 0.07) + t * 0.25 + pulse * 0.12;
     if (p.charging) v.halo.tint = chargeColor(t);
     else v.halo.tint = color;
 
     const g = v.ring;
     g.clear();
     if (p.charging) {
-      const ringR = r + 5;
-      g.circle(0, 0, ringR).stroke({ width: 3, color: 0x000000, alpha: 0.35 });
+      // Drawn exactly at kick reach: the ball gets kicked once it touches this ring.
+      const ringR = r + KICK_MARGIN;
+      g.circle(0, 0, ringR).stroke({ width: 2.5, color: 0x000000, alpha: 0.3 });
       if (t > 0) {
         g.moveTo(0, -ringR);
         g.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, t));
-        g.stroke({ width: full ? 4 + pulse * 1.5 : 3, color: chargeColor(t), cap: 'round' });
+        g.stroke({ width: full ? 3 + pulse : 2.5, color: chargeColor(t), cap: 'round' });
       }
     }
     if (isMe && dashCd > 0) {
       if (p.dashCd > 0) {
         const prog = 1 - p.dashCd / dashCd;
-        const rr = r + (p.charging ? 10 : 6);
+        const rr = r + (p.charging ? 8.5 : 6);
         g.moveTo(0, -rr);
         g.arc(0, 0, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
         g.stroke({ width: 2, color: 0x9be7ff, alpha: 0.5, cap: 'round' });
@@ -445,7 +470,7 @@ export class Renderer {
       const color = Number(v.halo.tint);
       for (const gh of v.ghosts) {
         const k = 1 - gh.age / 220;
-        g.circle(gh.x, gh.y, (v.shade.width / 2) * (0.75 + 0.25 * k)).fill({ color, alpha: 0.22 * k });
+        g.circle(gh.x, gh.y, (v.shade.width / 2) * (0.75 + 0.25 * k)).fill({ color, alpha: 0.14 * k });
       }
     }
     // Ball trail.
@@ -461,7 +486,7 @@ export class Renderer {
           const k = 1 - b.age / 160;
           const fast = Math.min(1, Math.max(0, (b.speed - 2.5) / 6));
           if (fast <= 0) continue;
-          g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: ball.r * 1.7 * k, color: 0xffffff, alpha: 0.35 * k * fast, cap: 'round' });
+          g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: ball.r * 1.4 * k, color: 0xffffff, alpha: 0.2 * k * fast, cap: 'round' });
         }
       }
     } else this.ballTrail = [];
@@ -495,32 +520,32 @@ export class Renderer {
   kickFx(x: number, y: number, power: number, team: number): void {
     const color = TEAM_COLORS[team] ?? 0xffffff;
     const strong = Math.max(0, (power - 0.6) / 0.8);
-    this.rings.push({ x, y, r0: 6, r1: 22 + strong * 34, age: 0, max: 280 + strong * 120, color: 0xffffff, width: 2 + strong * 3 });
-    if (strong > 0.4) this.rings.push({ x, y, r0: 4, r1: 40 + strong * 40, age: 0, max: 420, color, width: 3 });
+    this.rings.push({ x, y, r0: 6, r1: 16 + strong * 22, age: 0, max: 240 + strong * 100, color: 0xffffff, width: 1.5 + strong * 2 });
+    if (strong > 0.6) this.rings.push({ x, y, r0: 4, r1: 30 + strong * 26, age: 0, max: 360, color, width: 2 });
     if (!this.effectsEnabled) return;
-    const n = Math.round(6 + strong * 18);
+    const n = Math.round(4 + strong * 10);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const s = 1 + Math.random() * (2 + strong * 5);
+      const s = 1 + Math.random() * (1.5 + strong * 3.5);
       this.particles.push({
         x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 260 + Math.random() * 260, max: 520,
         size: 1.2 + Math.random() * 2.2, color: Math.random() < 0.5 ? 0xffffff : color,
       });
     }
-    if (strong > 0.55) this.shakeAmount = Math.max(this.shakeAmount, 2 + strong * 5);
+    if (strong > 0.7) this.shakeAmount = Math.max(this.shakeAmount, 1.5 + strong * 3);
   }
 
   dashFx(x: number, y: number, vx: number, vy: number, team: number): void {
     if (!this.effectsEnabled) return;
     const color = TEAM_COLORS[team] ?? 0xffffff;
     const v = Math.hypot(vx, vy) || 1;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 8; i++) {
       const spread = (Math.random() - 0.5) * 1.6;
       const a = Math.atan2(-vy / v, -vx / v) + spread;
       const s = 1 + Math.random() * 3;
       this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 300, max: 300, size: 1.5 + Math.random() * 2, color: i % 2 ? 0x9be7ff : color });
     }
-    this.rings.push({ x, y, r0: 14, r1: 30, age: 0, max: 240, color: 0x9be7ff, width: 2 });
+    this.rings.push({ x, y, r0: 14, r1: 26, age: 0, max: 220, color: 0x9be7ff, width: 1.5 });
   }
 
   goalFx(team: number, speed: number): void {
@@ -531,18 +556,18 @@ export class Renderer {
     const ball = this.mapDiscs[0]?.position ?? { x: 0, y: 0 };
     const sp = this.worldToScreen(ball.x, ball.y);
     if (this.effectsEnabled) {
-      const wave = new ShockwaveFilter({ center: { x: sp.x, y: sp.y }, amplitude: 26, wavelength: 140, speed: 900, brightness: 1.15, radius: -1 });
+      const wave = new ShockwaveFilter({ center: { x: sp.x, y: sp.y }, amplitude: 14, wavelength: 120, speed: 900, brightness: 1.06, radius: -1 });
       this.shockwave = wave;
       gsap.fromTo(wave, { time: 0 }, { time: 1.2, duration: 1.2, ease: 'none', onComplete: () => { if (this.shockwave === wave) this.shockwave = null; } });
-      for (let i = 0; i < 70; i++) {
+      for (let i = 0; i < 40; i++) {
         const a = Math.random() * Math.PI * 2;
-        const v = 2 + Math.random() * 7;
+        const v = 1.5 + Math.random() * 5;
         this.particles.push({ x: ball.x, y: ball.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 700 + Math.random() * 500, max: 1200, size: 1.5 + Math.random() * 3, color: i % 3 ? color : 0xffffff });
       }
     }
-    this.rings.push({ x: ball.x, y: ball.y, r0: 10, r1: 160, age: 0, max: 700, color, width: 6 });
-    this.shakeAmount = Math.max(this.shakeAmount, 6 + Math.min(speed, 12));
-    gsap.fromTo(this.zoomPunch, { v: 1.06 }, { v: 1, duration: 0.8, ease: 'elastic.out(1, 0.5)' });
+    this.rings.push({ x: ball.x, y: ball.y, r0: 10, r1: 110, age: 0, max: 650, color, width: 4 });
+    this.shakeAmount = Math.max(this.shakeAmount, 3 + Math.min(speed, 12) * 0.4);
+    gsap.fromTo(this.zoomPunch, { v: 1.03 }, { v: 1, duration: 0.8, ease: 'elastic.out(1, 0.5)' });
   }
 
   pauseCountdown(sim: { pauseTimer: number } | null): number {

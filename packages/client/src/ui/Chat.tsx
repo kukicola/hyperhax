@@ -79,7 +79,7 @@ export function Chat({ dim }: { dim: boolean }) {
         <input
           ref={input}
           className={clsx('field !py-2 text-sm transition', !focused && dim && 'opacity-40')}
-          placeholder={focused ? 'Say something…' : 'Press Enter to chat'}
+          placeholder={focused ? 'Say something… (/help for commands)' : 'Press Enter to chat'}
           maxLength={MAX_CHAT}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}

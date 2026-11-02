@@ -4,11 +4,8 @@ import {
   END_PAUSE_TICKS,
   GOAL_PAUSE_TICKS,
   INPUT_DASH,
-  INPUT_DOWN,
   INPUT_KICK,
-  INPUT_LEFT,
-  INPUT_RIGHT,
-  INPUT_UP,
+  KICK_MARGIN,
   KICKOFF_MASK,
   PAUSED,
   PHASE_END,
@@ -24,6 +21,7 @@ import {
   type Phase,
   type PlayingTeam,
 } from './constants';
+import { inputAxes } from './input';
 import { crossesGoalLine, Disc, stepWorld } from './physics';
 import { kickPowerFor, type GameSettings } from './settings';
 import type { Stadium } from './stadium';
@@ -48,6 +46,8 @@ export interface SimPlayer {
   dashT: number;
   /** Ticks since the last kick (capped), used for visuals. */
   kickT: number;
+  /** Whether the ball was within kick reach on the previous charging tick. */
+  inReach: boolean;
 }
 
 export type SimEvent =
@@ -56,6 +56,7 @@ export type SimEvent =
   | { type: 'goal'; team: PlayingTeam; scorer: number | null; assist: number | null; ownGoal: boolean; speed: number }
   | { type: 'victory'; team: PlayingTeam }
   | { type: 'reset' }
+  | { type: 'ballReset'; reason: 'out' | 'command' }
   | { type: 'kickoff' }
   | { type: 'gameover' };
 
@@ -70,14 +71,22 @@ export interface Snapshot {
   kickoffTeam: PlayingTeam;
   pauseTimer: number;
   playerMask: number;
+  outTicks: number;
   /** x, y, xspeed, yspeed for every stadium disc (ball first). */
   discs: number[];
   /** PLAYER_FIELDS numbers per player. */
   players: number[];
 }
 
-const PLAYER_FIELDS = 15;
+/** Numbers per player in Snapshot.players, and the offsets of fields used outside the simulation. */
+export const PLAYER_FIELDS = 16;
+export const PF_ARMED_POWER = 11;
+export const PF_DASH_T = 13;
+export const PF_KICK_T = 14;
 const CAP = 1000;
+/** Ticks the ball may stay out of play before it is dropped back onto the pitch. */
+const OUT_OF_PLAY_TICKS = 90;
+const axes = { x: 0, y: 0 };
 
 export class Simulation {
   readonly stadium: Stadium;
@@ -98,6 +107,7 @@ export class Simulation {
   private allDiscs: Disc[] = [];
   /** Most recent ball touchers (player ids), newest first. */
   private touches: number[] = [];
+  private outTicks = 0;
   private discPool = new Map<number, Disc>();
 
   constructor(stadium: Stadium, settings: GameSettings) {
@@ -143,7 +153,7 @@ export class Simulation {
     disc.yspeed = 0;
     return {
       id, team, disc, input: 0, prevInput: 0, charging: false, charge: 0, armed: 0, armedPower: 0,
-      dashCd: 0, dashT: CAP, kickT: CAP,
+      dashCd: 0, dashT: CAP, kickT: CAP, inReach: false,
     };
   }
 
@@ -227,10 +237,21 @@ export class Simulation {
       if (held && (prev & INPUT_KICK) === 0) {
         p.charging = true;
         p.charge = 0;
+        // A ball already at our feet does not fire the shot, so it can be wound up.
+        p.inReach = this.ballInReach(p, discs);
       }
       if (p.charging) {
         if (held) {
           if (p.charge < s.chargeTicks) p.charge++;
+          // Like the original: while kick is held, the ball gets kicked as soon as it comes
+          // within reach, without having to touch the player first.
+          const reach = this.ballInReach(p, discs);
+          if (reach && !p.inReach) {
+            p.charging = false;
+            p.armed = 1;
+            p.armedPower = kickPowerFor(s, p.charge);
+          }
+          p.inReach = reach;
         } else {
           p.charging = false;
           p.armed = s.kickGraceTicks + 1;
@@ -245,17 +266,8 @@ export class Simulation {
       if (p.dashCd > 0) p.dashCd--;
       if ((input & INPUT_DASH) !== 0 && (prev & INPUT_DASH) === 0 && p.dashCd === 0) this.tryDash(p, events);
 
-      let x = 0;
-      let y = 0;
-      if (input & INPUT_UP) y--;
-      if (input & INPUT_DOWN) y++;
-      if (input & INPUT_LEFT) x--;
-      if (input & INPUT_RIGHT) x++;
+      const { x, y } = inputAxes(input, axes);
       if (x !== 0 || y !== 0) {
-        if (x !== 0 && y !== 0) {
-          x *= Math.SQRT1_2;
-          y *= Math.SQRT1_2;
-        }
         const acc = p.charging ? pp.kickingAcceleration : pp.acceleration;
         d.xspeed += x * acc;
         d.yspeed += y * acc;
@@ -270,6 +282,7 @@ export class Simulation {
     const scoring: { d: Disc; x: number; y: number }[] = [];
     for (const d of discs) if ((d.cGroup & CF.score) !== 0) scoring.push({ d, x: d.x, y: d.y });
 
+    this.preventTunneling(discs);
     stepWorld(discs, this.stadium);
     this.trackTouches();
 
@@ -307,6 +320,8 @@ export class Simulation {
           events?.push({ type: 'goal', team, speed, ...this.attributeGoal(team) });
         } else if (this.timeUp()) {
           this.endGame(events);
+        } else {
+          this.recoverBall(events);
         }
         break;
       }
@@ -360,7 +375,7 @@ export class Simulation {
       const rx = k.x - d.x;
       const ry = k.y - d.y;
       const dist = Math.sqrt(rx * rx + ry * ry);
-      if (dist === 0 || dist - k.radius - d.radius >= 4) continue;
+      if (dist === 0 || dist - k.radius - d.radius >= KICK_MARGIN) continue;
       const nx = rx / dist;
       const ny = ry / dist;
       k.xspeed += nx * strength * k.invMass;
@@ -378,27 +393,116 @@ export class Simulation {
 
   private tryDash(p: SimPlayer, events?: SimEvent[]): void {
     const d = p.disc;
-    let x = 0;
-    let y = 0;
-    if (p.input & INPUT_UP) y--;
-    if (p.input & INPUT_DOWN) y++;
-    if (p.input & INPUT_LEFT) x--;
-    if (p.input & INPUT_RIGHT) x++;
-    if (x === 0 && y === 0) {
+    let { x, y } = inputAxes(p.input, axes);
+    const len = Math.hypot(x, y);
+    if (len > 0) {
+      x /= len;
+      y /= len;
+    } else {
       // No direction held: dash where we are already going.
       const v = Math.hypot(d.xspeed, d.yspeed);
       if (v < 0.05) return;
       x = d.xspeed / v;
       y = d.yspeed / v;
-    } else if (x !== 0 && y !== 0) {
-      x *= Math.SQRT1_2;
-      y *= Math.SQRT1_2;
     }
     d.xspeed += x * this.settings.dashImpulse;
     d.yspeed += y * this.settings.dashImpulse;
     p.dashCd = this.settings.dashCooldownTicks;
     p.dashT = 0;
     events?.push({ type: 'dash', id: p.id });
+  }
+
+  private ballInReach(p: SimPlayer, discs: readonly Disc[]): boolean {
+    const d = p.disc;
+    for (const k of discs) {
+      if ((k.cGroup & CF.kick) === 0 || k === d) continue;
+      const dist = Math.hypot(k.x - d.x, k.y - d.y);
+      if (dist > 0 && dist - k.radius - d.radius < KICK_MARGIN) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Very hard shots can move the ball further than its radius in one step and pass straight
+   * through a thin wall. For fast discs, stop at the first straight segment they would cross
+   * and bounce off it, as if the collision had been caught.
+   */
+  private preventTunneling(discs: readonly Disc[]): void {
+    const { segments, vertices } = this.stadium;
+    for (const d of discs) {
+      if (d.invMass === 0) continue;
+      const vx = d.xspeed;
+      const vy = d.yspeed;
+      if (vx * vx + vy * vy < d.radius * d.radius * 0.5) continue;
+      let best: { t: number; nx: number; ny: number; bCoef: number } | null = null;
+      for (const s of segments) {
+        if (Number.isFinite(s.curveF)) continue;
+        if ((s.cMask & d.cGroup) === 0 || (s.cGroup & d.cMask) === 0) continue;
+        const a = vertices[s.v0];
+        const b = vertices[s.v1];
+        const ex = b.x - a.x;
+        const ey = b.y - a.y;
+        const len2 = ex * ex + ey * ey;
+        if (!(len2 > 0)) continue; // zero-length segment
+        const d0 = s.normalX * (d.x - a.x) + s.normalY * (d.y - a.y);
+        const d1 = s.normalX * (d.x + vx - a.x) + s.normalY * (d.y + vy - a.y);
+        const side = d0 >= 0 ? 1 : -1;
+        if (s.bias !== 0 && side !== Math.sign(s.bias)) continue; // one-sided wall, passing from the open side
+        const before = d0 * side;
+        const after = d1 * side;
+        if (before <= 0 || after >= 0) continue; // the center does not cross the wall line
+        const t = Math.max(0, (before - d.radius) / (before - after));
+        // Where the center is when it touches; must be alongside the segment.
+        const cx = d.x + vx * t;
+        const cy = d.y + vy * t;
+        const u = ((cx - a.x) * ex + (cy - a.y) * ey) / len2;
+        if (u < 0 || u > 1) continue;
+        if (!best || t < best.t) best = { t, nx: s.normalX * side, ny: s.normalY * side, bCoef: s.bCoef };
+      }
+      if (!best) continue;
+      d.x += vx * best.t;
+      d.y += vy * best.t;
+      const vn = vx * best.nx + vy * best.ny;
+      if (vn < 0) {
+        const k = vn * (d.bCoef * best.bCoef + 1);
+        d.xspeed -= best.nx * k;
+        d.yspeed -= best.ny * k;
+      }
+    }
+  }
+
+  /** Whether the ball is somewhere it cannot be played from (outside the pitch, not in a goal). */
+  private ballOutOfPlay(): boolean {
+    const bg = this.stadium.bg;
+    if (bg.width <= 0 || bg.height <= 0) return false;
+    const b = this.ball;
+    const span = Math.max(0, ...this.stadium.goals.map((g) => Math.max(Math.abs(g.p0y), Math.abs(g.p1y))));
+    const margin = b.radius + 2;
+    return Math.abs(b.y) > bg.height + margin || (Math.abs(b.x) > bg.width + margin && Math.abs(b.y) > span + margin);
+  }
+
+  private recoverBall(events?: SimEvent[]): void {
+    if (!this.ballOutOfPlay()) {
+      this.outTicks = 0;
+      return;
+    }
+    if (++this.outTicks < OUT_OF_PLAY_TICKS) return;
+    this.outTicks = 0;
+    const bg = this.stadium.bg;
+    const b = this.ball;
+    const inset = 30;
+    b.x = Math.max(-bg.width + inset, Math.min(bg.width - inset, b.x));
+    b.y = Math.max(-bg.height + inset, Math.min(bg.height - inset, b.y));
+    b.xspeed = 0;
+    b.yspeed = 0;
+    events?.push({ type: 'ballReset', reason: 'out' });
+  }
+
+  /** Puts the ball back on the centre spot without stopping the game. */
+  resetBall(events?: SimEvent[]): void {
+    this.ball.assign(this.stadium.discs[0]);
+    this.outTicks = 0;
+    events?.push({ type: 'ballReset', reason: 'command' });
   }
 
   private trackTouches(): void {
@@ -437,7 +541,7 @@ export class Simulation {
       const d = p.disc;
       players.push(
         p.id, p.team, d.x, d.y, d.xspeed, d.yspeed, p.input, p.prevInput, p.charging ? 1 : 0, p.charge,
-        p.armed, p.armedPower, p.dashCd, p.dashT, p.kickT,
+        p.armed, p.armedPower, p.dashCd, p.dashT, p.kickT, p.inReach ? 1 : 0,
       );
     }
     return {
@@ -450,6 +554,7 @@ export class Simulation {
       kickoffTeam: this.kickoffTeam,
       pauseTimer: this.pauseTimer,
       playerMask: this.playerMask,
+      outTicks: this.outTicks,
       discs,
       players,
     };
@@ -465,6 +570,7 @@ export class Simulation {
     this.kickoffTeam = s.kickoffTeam;
     this.pauseTimer = s.pauseTimer;
     this.playerMask = s.playerMask;
+    this.outTicks = s.outTicks ?? 0;
     for (let i = 0; i < this.mapDiscs.length; i++) {
       const d = this.mapDiscs[i];
       d.x = s.discs[i * 4];
@@ -490,6 +596,7 @@ export class Simulation {
       p.dashCd = a[o + 12];
       p.dashT = a[o + 13];
       p.kickT = a[o + 14];
+      p.inReach = a[o + 15] === 1;
       players.push(p);
     }
     this.players = players;

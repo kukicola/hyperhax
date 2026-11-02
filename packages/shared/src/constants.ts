@@ -54,3 +54,10 @@ export const END_PAUSE_TICKS = 300;
 export const PAUSED = 120;
 
 export const TEAM_NAMES = ['Spectators', 'Red', 'Blue'] as const;
+
+/** Set when the input carries analog stick axes (bits 8-15: x, bits 16-23: y, offset by 128). */
+export const INPUT_ANALOG = 64;
+/** All bits a client may send. */
+export const INPUT_MASK = 0xffffff;
+/** Distance beyond touching from which a player can kick (original game). */
+export const KICK_MARGIN = 4;

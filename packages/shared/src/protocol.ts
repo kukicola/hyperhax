@@ -2,7 +2,7 @@ import { Packr } from 'msgpackr';
 import type { TeamId } from './constants';
 import type { GameSettings } from './settings';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_NAME = 20;
 export const MAX_AVATAR = 2;
 export const MAX_CHAT = 140;
@@ -62,6 +62,7 @@ export type ClientMessage =
   | { t: 'setMap'; id: string }
   | { t: 'uploadMap'; source: string }
   | { t: 'randomize' }
+  | { t: 'swapTeams' }
   | { t: 'kickPlayer'; id: number }
   | { t: 'giveAdmin'; id: number };
 

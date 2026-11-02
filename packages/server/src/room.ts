@@ -144,7 +144,81 @@ export class Room {
   }
 
   chat(c: Conn, text: string): void {
+    if (/^[/!]\w/.test(text)) {
+      this.command(c, text.slice(1));
+      return;
+    }
     this.broadcast({ t: 'chat', kind: 'chat', from: c.id, name: c.name, text });
+  }
+
+  private reply(c: Conn, text: string): void {
+    c.send({ t: 'chat', kind: 'system', text });
+  }
+
+  /** Chat commands: `/name args` or `!name args`. */
+  private command(c: Conn, input: string): void {
+    const [name, ...rest] = input.trim().split(/\s+/);
+    const arg = rest.join(' ');
+    const cmd = name.toLowerCase();
+    const adminOnly = ['ball', 'kickoff', 'swap', 'pause', 'admin', 'start', 'stop'];
+    if (adminOnly.includes(cmd) && !this.isAdmin(c)) return this.reply(c, `Only the room admin can use /${cmd}.`);
+    switch (cmd) {
+      case 'help':
+      case 'commands':
+        this.reply(c, 'Commands: /ball (ball back to centre), /kickoff (reset positions), /swap (swap teams), /pause, /start, /stop, /admin <name>');
+        return;
+      case 'ball':
+        if (!this.sim) return this.reply(c, 'No game is running.');
+        this.sim.resetBall();
+        this.system(`${c.name} put the ball back on the centre spot`);
+        return;
+      case 'kickoff':
+        if (!this.sim) return this.reply(c, 'No game is running.');
+        this.sim.resetPositions();
+        this.system(`${c.name} reset positions for a kick-off`);
+        return;
+      case 'swap':
+        if (this.sim) return this.reply(c, 'Stop the game before swapping teams.');
+        this.swapTeams();
+        return;
+      case 'pause':
+        if (!this.sim) return this.reply(c, 'No game is running.');
+        this.togglePause();
+        return;
+      case 'start':
+        this.start();
+        return;
+      case 'stop':
+        this.stop();
+        return;
+      case 'admin': {
+        const q = arg.toLowerCase();
+        const target = this.members.find((m) => m.name.toLowerCase() === q) ?? this.members.find((m) => q && m.name.toLowerCase().startsWith(q));
+        if (!target) return this.reply(c, `No player called "${arg}".`);
+        this.giveAdmin(target.id);
+        return;
+      }
+      default:
+        this.reply(c, `Unknown command /${cmd}. Type /help for the list.`);
+    }
+  }
+
+  giveAdmin(id: number): void {
+    const target = this.members.find((m) => m.id === id);
+    if (!target || this.adminId === id) return;
+    this.adminId = id;
+    this.system(`${target.name} is now the room admin`);
+    this.broadcastState();
+  }
+
+  swapTeams(): void {
+    if (this.sim) return;
+    for (const [id, team] of this.teams) {
+      if (team === RED) this.teams.set(id, BLUE);
+      else if (team === BLUE) this.teams.set(id, RED);
+    }
+    this.system('Teams swapped');
+    this.broadcastState();
   }
 
   setTeam(by: Conn, id: number, team: TeamId): void {
@@ -269,6 +343,9 @@ export class Room {
         break;
       case 'gameover':
         this.stop();
+        break;
+      case 'ballReset':
+        if (e.reason === 'out') this.system('Ball was stuck out of play and was dropped back onto the pitch');
         break;
       default:
         break;

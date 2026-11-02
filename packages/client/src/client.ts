@@ -30,6 +30,7 @@ export function applyPrefs(): void {
   if (renderer) {
     renderer.shakeEnabled = p.screenShake;
     renderer.effectsEnabled = p.effects;
+    renderer.zoom = p.zoom;
   }
 }
 
@@ -72,10 +73,10 @@ function celebrate(team: 1 | 2, big: boolean): void {
   const color = `#${TEAM_COLORS[team].toString(16).padStart(6, '0')}`;
   const colors = [color, '#ffffff', '#ffd23f'];
   const fire = (x: number, angle: number) =>
-    confetti({ particleCount: big ? 160 : 90, spread: 70, startVelocity: big ? 60 : 48, angle, origin: { x, y: 0.75 }, colors, scalar: 1.1, zIndex: 60 });
+    confetti({ particleCount: big ? 90 : 45, spread: 60, startVelocity: big ? 50 : 40, angle, origin: { x, y: 0.75 }, colors, scalar: 0.9, zIndex: 60 });
   fire(0.1, 60);
   fire(0.9, 120);
-  if (big) setTimeout(() => confetti({ particleCount: 220, spread: 140, origin: { x: 0.5, y: 0.35 }, colors, zIndex: 60 }), 350);
+  if (big) setTimeout(() => confetti({ particleCount: 120, spread: 120, origin: { x: 0.5, y: 0.35 }, colors, scalar: 0.9, zIndex: 60 }), 350);
 }
 
 function handle(msg: ServerMessage): void {
@@ -192,6 +193,28 @@ export function saveProfile(name: string, avatar: string): void {
   if (first) hello();
   else send({ t: 'profile', name, avatar });
 }
+
+export const ZOOM_LEVELS = [0, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+export const zoomLabel = (z: number) => (z === 0 ? 'Fit pitch' : `${Math.round(z * 100)}%`);
+
+export function setZoom(zoom: number): void {
+  get().setPrefs({ zoom });
+  applyPrefs();
+}
+
+// Zoom hotkeys: - / = (or numpad) step through levels, 0 fits the whole pitch.
+window.addEventListener('keydown', (e) => {
+  const el = document.activeElement;
+  if (!get().room || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
+  const i = ZOOM_LEVELS.indexOf(get().prefs.zoom);
+  let next: number | null = null;
+  if (e.code === 'Equal' || e.code === 'NumpadAdd') next = ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, Math.max(0, i) + 1)];
+  else if (e.code === 'Minus' || e.code === 'NumpadSubtract') next = ZOOM_LEVELS[Math.max(0, i - 1)];
+  else if (e.code === 'Digit0' || e.code === 'Numpad0') next = 0;
+  if (next === null || next === get().prefs.zoom) return;
+  setZoom(next);
+  get().toast(`Zoom: ${zoomLabel(next)}`);
+});
 
 input.onGamepadChange = (name) => {
   const had = get().gamepad;

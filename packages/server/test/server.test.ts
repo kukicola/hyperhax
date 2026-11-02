@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { decode, encode, PROTOCOL_VERSION, RED, type ClientMessage, type ServerMessage, type Snapshot } from '@hyperhax/shared';
+import { decode, encode, PLAYER_FIELDS, PROTOCOL_VERSION, RED, type ClientMessage, type ServerMessage, type Snapshot } from '@hyperhax/shared';
 
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 let server: ChildProcess;
@@ -66,7 +66,7 @@ describe('server', () => {
     await a.wait('gameStart');
     const first = await a.wait('s');
     const s0 = decode<Snapshot>(first.s);
-    expect(s0.players.length).toBe(15);
+    expect(s0.players.length).toBe(PLAYER_FIELDS);
     const x0 = s0.players[2];
 
     for (let i = 1; i <= 40; i++) a.send({ t: 'i', s: i, b: 8 /* right */ });
@@ -78,6 +78,12 @@ describe('server', () => {
     const s1 = decode<Snapshot>(later.s);
     expect(s1.players[2]).toBeGreaterThan(x0 + 20);
 
+    // Chat commands: admin-only ones are rejected for others.
+    b.send({ t: 'chat', text: '/ball' });
+    expect((await b.wait('chat', (m) => m.kind === 'system' && m.text.includes('Only the room admin'))).text).toContain('/ball');
+    a.send({ t: 'chat', text: '/ball' });
+    await b.wait('chat', (m) => m.text.includes('centre spot'));
+
     // Non-admins cannot stop the game.
     b.send({ t: 'stop' });
     a.send({ t: 'chat', text: 'hello' });
@@ -85,6 +91,9 @@ describe('server', () => {
     expect(chat.text).toBe('hello');
     a.send({ t: 'stop' });
     await b.wait('gameStop');
+    a.send({ t: 'swapTeams' });
+    const swapped = await b.wait('room', (m) => m.room.players.some((p) => p.id === idA && p.team === 2));
+    expect(swapped.room.players.find((p) => p.id === idA)!.team).toBe(2);
     a.ws.close();
     b.ws.close();
   }, 15000);

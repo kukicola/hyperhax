@@ -3,6 +3,10 @@ import {
   parseStadium,
   PHASE_GOAL,
   PHASE_KICKOFF,
+  PF_ARMED_POWER,
+  PF_DASH_T,
+  PF_KICK_T,
+  PLAYER_FIELDS,
   Simulation,
   TICK_MS,
   type ClientMessage,
@@ -116,18 +120,18 @@ export class GameSession {
   /** Kicks and dashes of other players are only known from snapshots. */
   private detectRemoteEvents(snap: Snapshot): void {
     const a = snap.players;
-    for (let o = 0; o + 15 <= a.length; o += 15) {
+    for (let o = 0; o + PLAYER_FIELDS <= a.length; o += PLAYER_FIELDS) {
       const id = a[o];
-      const kickTick = snap.tick - a[o + 14];
-      const dashTick = snap.tick - a[o + 13];
+      const kickTick = snap.tick - a[o + PF_KICK_T];
+      const dashTick = snap.tick - a[o + PF_DASH_T];
       const known = this.remoteKicks.get(id);
-      if (known !== undefined && kickTick > known && a[o + 14] < 20 && id !== this.myId) {
+      if (known !== undefined && kickTick > known && a[o + PF_KICK_T] < 20 && id !== this.myId) {
         const ball = this.sim?.ball;
-        if (ball) this.on.kick(id, ball.x, ball.y, a[o + 11], false);
+        if (ball) this.on.kick(id, ball.x, ball.y, a[o + PF_ARMED_POWER], false);
       }
       this.remoteKicks.set(id, kickTick);
       const knownDash = this.remoteDashes.get(id);
-      if (knownDash !== undefined && dashTick > knownDash && a[o + 13] < 20 && id !== this.myId) this.on.dash(id, false);
+      if (knownDash !== undefined && dashTick > knownDash && a[o + PF_DASH_T] < 20 && id !== this.myId) this.on.dash(id, false);
       this.remoteDashes.set(id, dashTick);
     }
   }

@@ -1,4 +1,4 @@
-import { INPUT_DASH, INPUT_DOWN, INPUT_KICK, INPUT_LEFT, INPUT_RIGHT, INPUT_UP } from '@hyperhax/shared';
+import { INPUT_DASH, INPUT_DOWN, INPUT_KICK, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, packAnalog } from '@hyperhax/shared';
 
 export const KEY_BINDINGS = {
   up: ['ArrowUp', 'KeyW'],
@@ -27,7 +27,10 @@ for (const [action, codes] of Object.entries(KEY_BINDINGS)) {
 const PAD_KICK = [0, 2, 7]; // A / X / RT
 const PAD_DASH = [1, 4, 5, 6]; // B / LB / RB / LT
 const PAD_START = 9;
-const STICK_DEADZONE = 0.4;
+/** Stick travel ignored around the centre, and where it already counts as fully tilted. */
+const STICK_DEADZONE = 0.15;
+const STICK_FULL = 0.92;
+const DIRECTION_BITS = INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT;
 
 const isTyping = (el: Element | null) =>
   !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el as HTMLElement).isContentEditable);
@@ -86,6 +89,9 @@ export class InputManager {
       this.keys.clear();
     }
     let start = false;
+    let ax = 0;
+    let ay = 0;
+    let analog = false;
     for (const pad of this.pads()) {
       const b = (i: number) => !!pad.buttons[i]?.pressed;
       if (b(12)) bits |= INPUT_UP;
@@ -94,12 +100,13 @@ export class InputManager {
       if (b(15)) bits |= INPUT_RIGHT;
       const x = pad.axes[0] ?? 0;
       const y = pad.axes[1] ?? 0;
-      if (Math.hypot(x, y) > STICK_DEADZONE) {
-        // Snap the stick to 8 directions: movement in the original game is digital.
-        const octant = Math.round(Math.atan2(y, x) / (Math.PI / 4));
-        const dirs = [INPUT_RIGHT, INPUT_RIGHT | INPUT_DOWN, INPUT_DOWN, INPUT_DOWN | INPUT_LEFT, INPUT_LEFT];
-        const neg = [INPUT_RIGHT, INPUT_RIGHT | INPUT_UP, INPUT_UP, INPUT_UP | INPUT_LEFT, INPUT_LEFT];
-        bits |= octant >= 0 ? dirs[octant] : neg[-octant];
+      const m = Math.hypot(x, y);
+      if (!analog && m > STICK_DEADZONE) {
+        // Any direction, and speed follows how far the stick is tilted.
+        const k = Math.min(1, (m - STICK_DEADZONE) / (STICK_FULL - STICK_DEADZONE)) / m;
+        ax = x * k;
+        ay = y * k;
+        analog = true;
       }
       if (PAD_KICK.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_KICK;
       if (PAD_DASH.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_DASH;
@@ -109,6 +116,8 @@ export class InputManager {
     this.startWasDown = start;
     if ((bits & INPUT_UP) && (bits & INPUT_DOWN)) bits &= ~(INPUT_UP | INPUT_DOWN);
     if ((bits & INPUT_LEFT) && (bits & INPUT_RIGHT)) bits &= ~(INPUT_LEFT | INPUT_RIGHT);
+    // Keys and the D-pad win over the stick.
+    if (analog && (bits & DIRECTION_BITS) === 0) return packAnalog(bits, ax, ay);
     return bits;
   }
 

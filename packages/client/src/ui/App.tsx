@@ -1,5 +1,4 @@
 import clsx from 'clsx';
-import { Settings } from 'lucide-react';
 import { useStore } from '../store';
 import { Lobby } from './Lobby';
 import { RoomScreen } from './RoomScreen';
@@ -43,11 +42,6 @@ export function App() {
     <>
       <div className="app-bg" />
       {!name ? <Welcome /> : inRoom ? <RoomScreen /> : <Lobby />}
-      {inRoom && (
-        <button className="btn btn-ghost glass fixed right-3 bottom-3 z-20 !p-2.5" onClick={() => useStore.setState({ settingsOpen: true })} title="Settings">
-          <Settings size={18} />
-        </button>
-      )}
       <SettingsModal />
       <Toasts />
       <ConnectionBadge />

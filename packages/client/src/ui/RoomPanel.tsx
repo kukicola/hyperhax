@@ -1,6 +1,6 @@
 import { BLUE, BUILTIN_MAPS, RED, SPECTATORS, type GameSettings, type PlayerInfo, type TeamId } from '@hyperhax/shared';
 import clsx from 'clsx';
-import { ChevronDown, Crown, LogOut, Pause, Play, Shuffle, Square, Upload, UserX, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Crown, LogOut, Pause, Play, Shuffle, Square, Upload, UserX, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { send } from '../client';
 import { useStore } from '../store';
@@ -24,6 +24,11 @@ function PlayerChip({ p, isAdmin, me }: { p: PlayerInfo; isAdmin: boolean; me: n
         draggable={isAdmin}
         onDragStart={(e) => e.dataTransfer.setData('text/player', String(p.id))}
         onClick={() => isAdmin && setOpen(!open)}
+        onContextMenu={(e) => {
+          if (!isAdmin) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
         className={clsx(
           'flex items-center gap-2.5 rounded-xl border border-white/5 bg-black/25 px-2.5 py-2 transition',
           isAdmin && 'cursor-grab hover:border-white/20 active:cursor-grabbing',
@@ -39,6 +44,7 @@ function PlayerChip({ p, isAdmin, me }: { p: PlayerInfo; isAdmin: boolean; me: n
       </div>
       {open && (
         <div className="glass absolute top-full right-0 left-0 z-10 mt-1 space-y-1 rounded-xl p-1.5 text-sm" onMouseLeave={() => setOpen(false)}>
+          <div className="truncate px-1.5 pt-0.5 text-[11px] font-semibold tracking-wider text-white/40 uppercase">{p.name}</div>
           <div className="grid grid-cols-3 gap-1">
             <button className="btn btn-red !px-2 !py-1.5" onClick={() => move(RED)}>Red</button>
             <button className="btn btn-ghost !px-2 !py-1.5" onClick={() => move(SPECTATORS)}>Spec</button>
@@ -46,8 +52,14 @@ function PlayerChip({ p, isAdmin, me }: { p: PlayerInfo; isAdmin: boolean; me: n
           </div>
           {p.id !== me && (
             <div className="grid grid-cols-2 gap-1">
-              <button className="btn btn-ghost !px-2 !py-1.5" onClick={() => send({ t: 'giveAdmin', id: p.id })}>
-                <Crown size={13} /> Admin
+              <button
+                className="btn btn-ghost !px-2 !py-1.5 text-amber-200"
+                onClick={() => {
+                  send({ t: 'giveAdmin', id: p.id });
+                  setOpen(false);
+                }}
+              >
+                <Crown size={13} /> Make admin
               </button>
               <button className="btn btn-ghost !px-2 !py-1.5 text-red-300" onClick={() => send({ t: 'kickPlayer', id: p.id })}>
                 <UserX size={13} /> Kick
@@ -174,6 +186,9 @@ export function RoomPanel() {
                   </button>
                 </>
               )}
+              <button className="btn btn-ghost !py-3" disabled={room.playing} onClick={() => send({ t: 'swapTeams' })}>
+                <ArrowLeftRight size={16} /> Swap teams
+              </button>
               <button className="btn btn-ghost !py-3" disabled={room.playing} onClick={() => send({ t: 'randomize' })}>
                 <Shuffle size={16} /> Random teams
               </button>
@@ -221,6 +236,7 @@ export function RoomPanel() {
             </div>
             <div className="flex flex-wrap items-center gap-6 px-1">
               <Toggle label="Lock teams" checked={room.teamsLocked} onChange={(v) => send({ t: 'settings', settings: {}, teamsLocked: v })} />
+              <span className="text-xs text-white/40">Click or right-click a player to move them, make them admin or kick them. Drag to move between teams.</span>
             </div>
             <AdminSettings settings={s} disabled={room.playing} />
           </>
