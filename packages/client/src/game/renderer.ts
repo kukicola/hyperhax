@@ -88,14 +88,6 @@ export class Renderer {
   private staticRoot = new Container();
   private staticSprite = new Sprite(Texture.EMPTY);
   private bakedScale = 0;
-  private dynamicScale = 1;
-  private sizeKey = '';
-  private frameAvg = 16;
-  private refreshMs = Infinity;
-  private recent: number[] = [];
-  private dprSeen = 0;
-  private slowSince = 0;
-  private lastAdapt = 0;
   private wantedScale = 0;
   private wantedSince = 0;
   private under = new Graphics();
@@ -271,58 +263,9 @@ export class Renderer {
     this.bakedScale = scale;
   }
 
-  /** Full device pixel density, lowered by the automatic fallback if frames run late. */
+  /** Full device pixel density (capped at 2x). */
   private targetResolution(): number {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    return Math.max(Math.min(dpr, 0.5), dpr * this.dynamicScale);
-  }
-
-  /**
-   * Keeps the frame rate at the display's refresh rate: starts at full density after each
-   * window size change and lowers the resolution a step if frames keep running late.
-   */
-  private adaptResolution(frameMs: number, now: number, width: number, height: number): void {
-    // The element's own size: what Pixi reports back after a resize can be rounded differently
-    // and must not count as a window change (it would reset the fallback in a loop).
-    const sizeKey = `${width}x${height}`;
-    if (sizeKey !== this.sizeKey) {
-      this.sizeKey = sizeKey;
-      this.dynamicScale = 1;
-      this.slowSince = 0;
-    }
-    if (window.devicePixelRatio !== this.dprSeen) {
-      // Moved to another display: its refresh rate may differ.
-      this.dprSeen = window.devicePixelRatio;
-      this.refreshMs = Infinity;
-    }
-    if (frameMs > 4 && frameMs < 100) {
-      this.frameAvg += (frameMs - this.frameAvg) * 0.05;
-      this.recent.push(frameMs);
-      if (this.recent.length >= 120) {
-        // Frames land on vsync, so the quickest intervals give the display's refresh period
-        // even when most frames are late. The 10th percentile ignores the odd stray short one.
-        const p10 = [...this.recent].sort((a, b) => a - b)[12];
-        this.recent.length = 0;
-        if (now - this.lastAdapt > 1000) this.refreshMs = Math.min(this.refreshMs, p10 * 1.03);
-      }
-      // Settle for a moment after any change (re-render of the court, new size) before judging.
-      const settling = now - this.lastAdapt < 2000;
-      if (!settling && this.frameAvg > this.refreshMs * 1.35 && this.dynamicScale > 0.6) {
-        if (!this.slowSince) this.slowSince = now;
-        else if (now - this.slowSince > 3000) {
-          this.dynamicScale = Math.max(0.6, this.dynamicScale * 0.8);
-          this.slowSince = 0;
-          this.lastAdapt = now;
-          this.frameAvg = this.refreshMs;
-        }
-      } else this.slowSince = 0;
-    }
-    const target = this.targetResolution();
-    if (Math.abs(target - this.app.renderer.resolution) > 0.02) {
-      this.app.renderer.resize(width, height, target);
-      this.bakedScale = 0;
-      this.lastAdapt = now;
-    }
+    return Math.min(window.devicePixelRatio || 1, 2);
   }
 
   private ensureBaked(scale: number, now: number): void {
@@ -455,10 +398,14 @@ export class Renderer {
     const pw = Math.max(1, this.parent.clientWidth);
     const ph = Math.max(1, this.parent.clientHeight);
     if (pw !== this.app.screen.width || ph !== this.app.screen.height) this.app.renderer.resize(pw, ph, this.app.renderer.resolution);
-    const rawDt = this.lastTime ? now - this.lastTime : 16;
-    const dt = Math.min(100, rawDt);
+    const res = this.targetResolution();
+    if (res !== this.app.renderer.resolution) {
+      // Moved to a screen with a different pixel density.
+      this.app.renderer.resize(pw, ph, res);
+      this.bakedScale = 0;
+    }
+    const dt = this.lastTime ? Math.min(100, now - this.lastTime) : 16;
     this.lastTime = now;
-    this.adaptResolution(rawDt, now, pw, ph);
     const sim = session.playing ? session.sim : null;
     const pos = this.tmp;
 
