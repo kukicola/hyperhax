@@ -20,6 +20,8 @@ export function send(msg: ClientMessage): void {
 
 export function attachRenderer(r: Renderer | null): void {
   renderer = r;
+  const debug = (window as unknown as { __hyperhax?: Record<string, unknown> }).__hyperhax;
+  if (debug) debug.renderer = r;
   if (r && session.stadium) r.setStadium(session.stadium);
   if (r) applyPrefs();
 }
@@ -230,5 +232,5 @@ applyPrefs();
 conn.connect();
 
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __hyperhax: { session, store: useStore, input } });
+  Object.assign(window, { __hyperhax: { session, store: useStore, input, send } });
 }

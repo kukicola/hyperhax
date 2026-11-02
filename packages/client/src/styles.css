@@ -237,3 +237,16 @@ input[type='range'] {
     transform: translateY(-8px) scale(0.98);
   }
 }
+
+/*
+ * Over the live game canvas a backdrop blur must be recomputed every frame, which is
+ * expensive at high refresh rates on HiDPI screens. In a room, glass panels are solid.
+ */
+body.in-game .glass {
+  backdrop-filter: none;
+  background: linear-gradient(180deg, rgb(20 27 45 / 0.94), rgb(11 15 27 / 0.95));
+}
+
+body.in-game [class*='backdrop-blur'] {
+  backdrop-filter: none !important;
+}

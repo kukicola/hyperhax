@@ -10,21 +10,29 @@ export function Meters() {
 
   useEffect(() => {
     let raf = 0;
+    // Only write styles when a value changes, so idle frames cause no DOM work.
+    const last = { show: '', charge: '', glow: '', dash: '', dashOpacity: '', label: '' };
+    const set = <K extends keyof typeof last>(k: K, v: string, apply: (v: string) => void) => {
+      if (last[k] !== v) {
+        last[k] = v;
+        apply(v);
+      }
+    };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const sim = session.playing ? session.sim : null;
       const p = sim?.getPlayer(session.myId);
       if (!root.current) return;
-      root.current.style.opacity = p ? '1' : '0';
+      set('show', p ? '1' : '0', (v) => (root.current!.style.opacity = v));
       if (!p || !sim) return;
       const t = p.charging ? Math.min(1, p.charge / Math.max(1, sim.settings.chargeTicks)) : 0;
-      charge.current!.style.transform = `scaleX(${t})`;
-      charge.current!.style.filter = t >= 1 ? 'brightness(1.4) drop-shadow(0 0 8px #ff5a1f)' : '';
+      set('charge', `scaleX(${t.toFixed(3)})`, (v) => (charge.current!.style.transform = v));
+      set('glow', t >= 1 ? 'brightness(1.4)' : '', (v) => (charge.current!.style.filter = v));
       const total = sim.settings.dashCooldownTicks;
       const d = total > 0 ? 1 - p.dashCd / total : 1;
-      dash.current!.style.transform = `scaleX(${d})`;
-      dash.current!.style.opacity = d >= 1 ? '1' : '0.55';
-      dashLabel.current!.textContent = d >= 1 ? 'DASH READY' : `DASH ${(p.dashCd / 60).toFixed(1)}s`;
+      set('dash', `scaleX(${d.toFixed(3)})`, (v) => (dash.current!.style.transform = v));
+      set('dashOpacity', d >= 1 ? '1' : '0.55', (v) => (dash.current!.style.opacity = v));
+      set('label', d >= 1 ? 'DASH READY' : `DASH ${(p.dashCd / 60).toFixed(1)}s`, (v) => (dashLabel.current!.textContent = v));
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);

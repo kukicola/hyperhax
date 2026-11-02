@@ -1,7 +1,7 @@
 import { KICK_MARGIN, PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
 import gsap from 'gsap';
 import { ShockwaveFilter } from 'pixi-filters';
-import { Application, ColorMatrixFilter, Container, Graphics, Sprite, Text, Texture, type Filter } from 'pixi.js';
+import { Application, ColorMatrixFilter, Container, Graphics, RenderTexture, Sprite, Text, Texture, type Filter } from 'pixi.js';
 import { BLUE_GLOW, discLook, drawPitchLines, pitchTexture, postTeam, RED_GLOW } from './pitch';
 import type { GameSession, Vec } from './session';
 
@@ -22,6 +22,7 @@ interface PlayerView {
   avatar: Text;
   name: Text;
   bodyKey: string;
+  ringDrawn: boolean;
   ghosts: { x: number; y: number; age: number }[];
 }
 
@@ -84,6 +85,12 @@ export class Renderer {
   private world = new Container();
   private fieldLayer = new Container();
   private lines = new Graphics();
+  private staticDiscs = new Container();
+  private staticRoot = new Container();
+  private staticSprite = new Sprite(Texture.EMPTY);
+  private bakedScale = 0;
+  private wantedScale = 0;
+  private wantedSince = 0;
   private under = new Graphics();
   private discLayer = new Container();
   private playerLayer = new Container();
@@ -106,6 +113,9 @@ export class Renderer {
   private shockwave: ShockwaveFilter | null = null;
   private gray = new ColorMatrixFilter();
   private textResolution = 2;
+  private filterKey = '';
+  private underDrawn = false;
+  private fxDrawn = false;
   private lastTime = 0;
   private dashReady = true;
   private tmp: Vec = { x: 0, y: 0 };
@@ -118,8 +128,9 @@ export class Renderer {
   async init(parent: HTMLElement): Promise<void> {
     await this.app.init({
       resizeTo: parent,
-      antialias: true,
-      backgroundAlpha: 0,
+      // MSAA on a retina-sized canvas is costly and barely visible; the court is pre-rendered with it anyway.
+      antialias: (window.devicePixelRatio || 1) < 2,
+      background: 0x070b16,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
       preference: 'webgl',
@@ -151,7 +162,10 @@ export class Renderer {
     this.ballGlow.anchor.set(0.5);
     this.ballGlow.blendMode = 'add';
     this.discLayer.addChild(this.playerLayer, this.mapDiscLayer);
-    this.world.addChild(this.fieldLayer, this.lines, this.under, this.ballGlow, this.discLayer, this.fx, this.labels);
+    // The court, its lines and fixed discs are baked into one texture (see bake()); the
+    // containers below are only rendered into it, never drawn per frame.
+    this.staticRoot.addChild(this.fieldLayer, this.lines, this.staticDiscs);
+    this.world.addChild(this.staticSprite, this.under, this.ballGlow, this.discLayer, this.fx, this.labels);
     this.stage.addChild(this.world);
     if (this.stadium) this.setStadium(this.stadium);
   }
@@ -164,10 +178,12 @@ export class Renderer {
   setStadium(stadium: Stadium): void {
     this.stadium = stadium;
     if (!this.stage) return;
-    this.fieldLayer.removeChildren().forEach((c) => c.destroy());
+    this.fieldLayer.removeChildren().forEach((c) => c.destroy({ texture: true, textureSource: true }));
     this.buildField(stadium);
     this.buildLines(stadium);
+    this.app.renderer.background.color = stadium.bg.type === 'grass' ? 0x06120b : 0x070b16;
     for (const g of this.mapDiscs) g.destroy();
+    this.staticDiscs.removeChildren();
     this.mapDiscs = stadium.discs.map((d, i) => {
       const c = new Container();
       c.position.set(d.x, d.y);
@@ -203,17 +219,48 @@ export class Renderer {
       }
       return c;
     });
-    // Ball on top of everything else.
+    // Immovable discs (posts, markers) are baked with the court; the ball goes on top of everything else.
     this.mapDiscLayer.removeChildren();
-    for (let i = this.mapDiscs.length - 1; i >= 0; i--) this.mapDiscLayer.addChild(this.mapDiscs[i]);
+    for (let i = this.mapDiscs.length - 1; i >= 0; i--) {
+      const fixed = i > 0 && stadium.discs[i].invMass === 0;
+      (fixed ? this.staticDiscs : this.mapDiscLayer).addChild(this.mapDiscs[i]);
+    }
     this.ballTrail = [];
+    this.bakedScale = 0;
+  }
+
+  /**
+   * Renders the static court once at exactly the on-screen pixel density, so each frame
+   * draws it as a single texture at 1:1 instead of re-rendering a huge image and all lines.
+   */
+  private bake(scale: number): void {
+    const s = this.stadium!;
+    const w = 2 * s.width;
+    const h = 2 * s.height;
+    const maxSize = Math.min(8192, (this.app.renderer as { gl?: WebGLRenderingContext }).gl?.getParameter(0x0d33) ?? 8192);
+    const res = Math.min(scale * this.app.renderer.resolution, maxSize / Math.max(w, h));
+    const tex = RenderTexture.create({ width: w, height: h, resolution: res, antialias: true });
+    this.staticRoot.position.set(s.width, s.height);
+    this.app.renderer.render({ container: this.staticRoot, target: tex, clear: true });
+    const old = this.staticSprite.texture;
+    this.staticSprite.texture = tex;
+    this.staticSprite.position.set(-s.width, -s.height);
+    if (old !== Texture.EMPTY) old.destroy(true);
+    this.bakedScale = scale;
+  }
+
+  private ensureBaked(scale: number, now: number): void {
+    if (scale === this.bakedScale) return;
+    // While the window is being resized, wait for the size to settle before re-baking.
+    if (this.bakedScale !== 0 && Math.abs(scale - this.wantedScale) > 1e-6) {
+      this.wantedScale = scale;
+      this.wantedSince = now;
+      return;
+    }
+    if (this.bakedScale === 0 || now - this.wantedSince > 150) this.bake(scale);
   }
 
   private buildField(s: Stadium): void {
-    const pad = 600;
-    const outer = new Graphics();
-    outer.rect(-s.width - pad, -s.height - pad, 2 * (s.width + pad), 2 * (s.height + pad)).fill({ color: s.bg.type === 'grass' ? 0x06120b : 0x070b16 });
-    this.fieldLayer.addChild(outer);
     const pitch = pitchTexture(s);
     const field = new Sprite(pitch.texture);
     field.position.set(pitch.x, pitch.y);
@@ -253,7 +300,7 @@ export class Renderer {
     root.addChild(halo, body, shade, avatar, ring);
     this.playerLayer.addChild(root);
     this.labels.addChild(name);
-    v = { root, body, shade, halo, ring, avatar, name, bodyKey: '', ghosts: [] };
+    v = { root, body, shade, halo, ring, avatar, name, bodyKey: '', ringDrawn: false, ghosts: [] };
     this.players.set(id, v);
     return v;
   }
@@ -325,6 +372,7 @@ export class Renderer {
       sx = (Math.random() - 0.5) * this.shakeAmount * 2;
       sy = (Math.random() - 0.5) * this.shakeAmount * 2;
     }
+    this.ensureBaked(scale, performance.now());
     const z = scale * this.zoomPunch.v;
     this.world.scale.set(z);
     this.world.position.set(W / 2 - this.cam.x * z + sx, top + (H - top - bottom) / 2 - this.cam.y * z + sy);
@@ -388,12 +436,16 @@ export class Renderer {
     this.drawUnderlay(sim ? { x: ballX, y: ballY, r: ballR, speed: ballSpeed } : null, dt);
     this.drawFx(dt);
 
-    const filters: Filter[] = [];
-    if (sim && sim.pauseTimer > 0) filters.push(this.gray);
-    if (this.shockwave) filters.push(this.shockwave);
-    if ((this.stage.filters as Filter[] | null)?.length !== filters.length || filters.length) {
-      this.stage.filterArea = this.app.screen;
-      this.stage.filters = filters.length ? filters : [];
+    // Only touch the filter list when it changes; an empty list keeps rendering filter-free.
+    const paused = !!sim && sim.pauseTimer > 0;
+    const key = `${paused}|${this.shockwave !== null}`;
+    if (key !== this.filterKey) {
+      this.filterKey = key;
+      const filters: Filter[] = [];
+      if (paused) filters.push(this.gray);
+      if (this.shockwave) filters.push(this.shockwave);
+      this.stage.filterArea = filters.length ? this.app.screen : null!;
+      this.stage.filters = filters.length ? filters : null!;
     }
   }
 
@@ -415,8 +467,11 @@ export class Renderer {
       v.halo.tint = color;
     }
     const label = m?.avatar || (m?.name ?? '').slice(0, 1).toUpperCase();
-    if (v.avatar.text !== label) v.avatar.text = label;
-    v.avatar.style.fontSize = Math.round(r * (Array.from(label).length > 1 ? 0.95 : 1.05));
+    if (v.avatar.text !== label) {
+      v.avatar.text = label;
+      // Changing the style re-renders the text texture, so only do it when the label changes.
+      v.avatar.style.fontSize = Math.round(r * (Array.from(label).length > 1 ? 0.95 : 1.05));
+    }
     const name = m?.name ?? '';
     if (v.name.text !== name) v.name.text = name;
     v.name.position.set(x, y + r + 7);
@@ -431,7 +486,9 @@ export class Renderer {
     else v.halo.tint = color;
 
     const g = v.ring;
-    g.clear();
+    const ringNeeded = p.charging || (isMe && dashCd > 0 && p.dashCd > 0);
+    if (ringNeeded || v.ringDrawn) g.clear();
+    v.ringDrawn = ringNeeded;
     if (p.charging) {
       // Drawn exactly at kick reach: the ball gets kicked once it touches this ring.
       const ringR = r + KICK_MARGIN;
@@ -463,6 +520,16 @@ export class Renderer {
   }
 
   private drawUnderlay(ball: { x: number; y: number; r: number; speed: number } | null, dt: number): void {
+    if (ball) {
+      this.ballTrail.push({ x: ball.x, y: ball.y, age: 0, speed: ball.speed });
+      for (const p of this.ballTrail) p.age += dt;
+      this.ballTrail = this.ballTrail.filter((p) => p.age < 160);
+    } else this.ballTrail = [];
+    const trail = this.effectsEnabled && this.ballTrail.some((p) => p.speed > 2.5);
+    const ghosts = [...this.players.values()].some((v) => v.ghosts.length > 0);
+    // Skip rebuilding the layer while there is nothing to draw on it.
+    if (!trail && !ghosts && !this.underDrawn) return;
+    this.underDrawn = trail || ghosts;
     const g = this.under;
     g.clear();
     // Dash ghosts.
@@ -474,26 +541,24 @@ export class Renderer {
       }
     }
     // Ball trail.
-    if (ball) {
-      this.ballTrail.push({ x: ball.x, y: ball.y, age: 0, speed: ball.speed });
-      for (const p of this.ballTrail) p.age += dt;
-      this.ballTrail = this.ballTrail.filter((p) => p.age < 160);
-      if (this.effectsEnabled) {
-        for (let i = 1; i < this.ballTrail.length; i++) {
-          const a = this.ballTrail[i - 1];
-          const b = this.ballTrail[i];
-          if (Math.hypot(b.x - a.x, b.y - a.y) > 40) continue;
-          const k = 1 - b.age / 160;
-          const fast = Math.min(1, Math.max(0, (b.speed - 2.5) / 6));
-          if (fast <= 0) continue;
-          g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: ball.r * 1.4 * k, color: 0xffffff, alpha: 0.2 * k * fast, cap: 'round' });
-        }
+    if (ball && trail) {
+      for (let i = 1; i < this.ballTrail.length; i++) {
+        const a = this.ballTrail[i - 1];
+        const b = this.ballTrail[i];
+        if (Math.hypot(b.x - a.x, b.y - a.y) > 40) continue;
+        const k = 1 - b.age / 160;
+        const fast = Math.min(1, Math.max(0, (b.speed - 2.5) / 6));
+        if (fast <= 0) continue;
+        g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: ball.r * 1.4 * k, color: 0xffffff, alpha: 0.2 * k * fast, cap: 'round' });
       }
-    } else this.ballTrail = [];
+    }
   }
 
   private drawFx(dt: number): void {
     const g = this.fx;
+    const needed = this.particles.length > 0 || this.rings.length > 0;
+    if (!needed && !this.fxDrawn) return;
+    this.fxDrawn = needed;
     g.clear();
     const f = dt / 16.67;
     for (const p of this.particles) {

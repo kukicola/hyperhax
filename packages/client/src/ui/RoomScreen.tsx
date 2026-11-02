@@ -28,6 +28,11 @@ export function RoomScreen() {
   const showPanel = panelOpen || !playing;
 
   useEffect(() => {
+    document.body.classList.add('in-game');
+    return () => document.body.classList.remove('in-game');
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement) return;
       const s = useStore.getState();
