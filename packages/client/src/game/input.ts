@@ -23,12 +23,16 @@ for (const [action, codes] of Object.entries(KEY_BINDINGS)) {
   for (const code of codes) KEY_TO_BIT.set(code, BIT[action as keyof typeof KEY_BINDINGS]);
 }
 
-// Standard gamepad layout.
+// Standard gamepad layout. Button numbers only mean this when the browser reports
+// mapping === 'standard'; otherwise they follow the controller's own order.
 const PAD_KICK = [0, 2, 7]; // A / X / RT
 const PAD_DASH = [1, 4, 5, 6]; // B / LB / RB / LT
 const PAD_START = 9;
+// Unknown layout: only trust the first stick and the face buttons, which nearly all controllers put first.
+const RAW_KICK = [0, 2];
+const RAW_DASH = [1, 3];
 /** Stick travel ignored around the centre, and where it already counts as fully tilted. */
-const STICK_DEADZONE = 0.15;
+const STICK_DEADZONE = 0.2;
 const STICK_FULL = 0.92;
 const DIRECTION_BITS = INPUT_UP | INPUT_DOWN | INPUT_LEFT | INPUT_RIGHT;
 
@@ -74,7 +78,8 @@ export class InputManager {
 
   private padChange = () => {
     const pad = this.pads()[0];
-    this.onGamepadChange?.(pad ? pad.id.replace(/\s*\(.*\)\s*/g, ' ').trim() || 'Gamepad' : null);
+    const name = pad ? pad.id.replace(/\s*\(.*\)\s*/g, ' ').trim() || 'Gamepad' : null;
+    this.onGamepadChange?.(pad && name ? (pad.mapping === 'standard' ? name : `${name} (basic layout: stick + face buttons)`) : null);
   };
 
   private pads(): Gamepad[] {
@@ -93,11 +98,14 @@ export class InputManager {
     let ay = 0;
     let analog = false;
     for (const pad of this.pads()) {
-      const b = (i: number) => !!pad.buttons[i]?.pressed;
-      if (b(12)) bits |= INPUT_UP;
-      if (b(13)) bits |= INPUT_DOWN;
-      if (b(14)) bits |= INPUT_LEFT;
-      if (b(15)) bits |= INPUT_RIGHT;
+      const b = (i: number) => !!pad.buttons[i]?.pressed || (pad.buttons[i]?.value ?? 0) > 0.5;
+      const standard = pad.mapping === 'standard';
+      if (standard) {
+        if (b(12)) bits |= INPUT_UP;
+        if (b(13)) bits |= INPUT_DOWN;
+        if (b(14)) bits |= INPUT_LEFT;
+        if (b(15)) bits |= INPUT_RIGHT;
+      }
       const x = pad.axes[0] ?? 0;
       const y = pad.axes[1] ?? 0;
       const m = Math.hypot(x, y);
@@ -108,9 +116,9 @@ export class InputManager {
         ay = y * k;
         analog = true;
       }
-      if (PAD_KICK.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_KICK;
-      if (PAD_DASH.some((i) => b(i) || (pad.buttons[i]?.value ?? 0) > 0.5)) bits |= INPUT_DASH;
-      if (b(PAD_START)) start = true;
+      if ((standard ? PAD_KICK : RAW_KICK).some(b)) bits |= INPUT_KICK;
+      if ((standard ? PAD_DASH : RAW_DASH).some(b)) bits |= INPUT_DASH;
+      if (standard && b(PAD_START)) start = true;
     }
     if (start && !this.startWasDown) this.onStart?.();
     this.startWasDown = start;

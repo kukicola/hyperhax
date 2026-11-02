@@ -47,6 +47,9 @@ interface Ring {
   width: number;
 }
 
+/** Most pixels the canvas renders per frame (about a 13" retina screen); bigger windows render at lower density. */
+const PIXEL_BUDGET = 6_000_000;
+
 const FONT = '"Chakra Petch", "Inter Variable", system-ui, sans-serif';
 
 function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): Texture {
@@ -88,6 +91,12 @@ export class Renderer {
   private staticRoot = new Container();
   private staticSprite = new Sprite(Texture.EMPTY);
   private bakedScale = 0;
+  private dynamicScale = 1;
+  private sizeKey = '';
+  private frameAvg = 16;
+  private refreshMs = Infinity;
+  private slowSince = 0;
+  private lastAdapt = 0;
   private wantedScale = 0;
   private wantedSince = 0;
   private under = new Graphics();
@@ -129,7 +138,7 @@ export class Renderer {
       // MSAA on a retina-sized canvas is costly and barely visible; the court is pre-rendered with it anyway.
       antialias: (window.devicePixelRatio || 1) < 2,
       background: 0x070b16,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: this.targetResolution(parent.clientWidth, parent.clientHeight),
       autoDensity: true,
       preference: 'webgl',
     });
@@ -247,6 +256,49 @@ export class Renderer {
     this.bakedScale = scale;
   }
 
+  /** Pixel density for a canvas of this CSS size: device density, but at most PIXEL_BUDGET pixels in total. */
+  private targetResolution(cssW: number, cssH: number): number {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const area = Math.max(1, cssW * cssH);
+    const budget = Math.min(dpr, Math.sqrt(PIXEL_BUDGET / area));
+    return Math.max(Math.min(dpr, 0.5), budget * this.dynamicScale);
+  }
+
+  /**
+   * Keeps the frame rate at the display's refresh rate: applies the pixel budget when the
+   * window size changes, and lowers the resolution a step if frames keep running late.
+   */
+  private adaptResolution(frameMs: number, now: number): void {
+    const { width, height } = this.app.screen;
+    const sizeKey = `${width}x${height}x${window.devicePixelRatio}`;
+    if (sizeKey !== this.sizeKey) {
+      this.sizeKey = sizeKey;
+      this.dynamicScale = 1;
+      this.refreshMs = Infinity;
+      this.slowSince = 0;
+    }
+    if (frameMs > 0 && frameMs < 100) {
+      this.frameAvg += (frameMs - this.frameAvg) * 0.05;
+      // The fastest sustained frame interval is the display's refresh period.
+      if (now - this.lastAdapt > 1000) this.refreshMs = Math.min(this.refreshMs, this.frameAvg);
+      if (this.frameAvg > this.refreshMs * 1.25 && this.dynamicScale > 0.6) {
+        if (!this.slowSince) this.slowSince = now;
+        else if (now - this.slowSince > 1500) {
+          this.dynamicScale = Math.max(0.6, this.dynamicScale * 0.85);
+          this.slowSince = 0;
+          this.lastAdapt = now;
+          this.frameAvg = this.refreshMs;
+        }
+      } else this.slowSince = 0;
+    }
+    const target = this.targetResolution(width, height);
+    if (Math.abs(target - this.app.renderer.resolution) > 0.02) {
+      this.app.renderer.resize(width, height, target);
+      this.bakedScale = 0;
+      this.lastAdapt = now;
+    }
+  }
+
   private ensureBaked(scale: number, now: number): void {
     if (scale === this.bakedScale) return;
     // While the window is being resized, wait for the size to settle before re-baking.
@@ -318,7 +370,7 @@ export class Renderer {
     }
     if (Math.abs(scale * this.textResolution - this.scale * this.textResolution) > 0.01 || this.scale !== scale) {
       this.scale = scale;
-      const res = Math.min(4, Math.max(1, scale * (window.devicePixelRatio || 1)));
+      const res = Math.min(4, Math.max(1, scale * this.app.renderer.resolution));
       if (Math.abs(res - this.textResolution) > 0.25) {
         this.textResolution = res;
         for (const v of this.players.values()) {
@@ -374,8 +426,10 @@ export class Renderer {
   draw(session: GameSession, meta: Map<number, PlayerMeta>, myId: number): void {
     if (!this.stage || !this.stadium) return;
     const now = performance.now();
-    const dt = this.lastTime ? Math.min(100, now - this.lastTime) : 16;
+    const rawDt = this.lastTime ? now - this.lastTime : 16;
+    const dt = Math.min(100, rawDt);
     this.lastTime = now;
+    this.adaptResolution(rawDt, now);
     const sim = session.playing ? session.sim : null;
     const pos = this.tmp;
 

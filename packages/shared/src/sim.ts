@@ -85,6 +85,15 @@ const CAP = 1000;
 /** Ticks the ball may stay out of play before it is dropped back onto the pitch. */
 const OUT_OF_PLAY_TICKS = 90;
 const axes = { x: 0, y: 0 };
+/** An attacker's touch this recent still owns a goal that a defender only deflected in. */
+const DEFLECTION_TICKS = 180;
+
+interface Touch {
+  id: number;
+  tick: number;
+  /** The player kicked the ball (as opposed to it bouncing off them). */
+  kick: boolean;
+}
 
 export class Simulation {
   readonly stadium: Stadium;
@@ -104,7 +113,8 @@ export class Simulation {
   /** mapDiscs followed by player discs, in player order. */
   private allDiscs: Disc[] = [];
   /** Most recent ball touchers (player ids), newest first. */
-  private touches: number[] = [];
+  /** Recent ball touches, newest first; consecutive touches by one player are merged. */
+  private touches: Touch[] = [];
   private outTicks = 0;
   private discPool = new Map<number, Disc>();
 
@@ -177,7 +187,7 @@ export class Simulation {
     const i = this.players.findIndex((p) => p.id === id);
     if (i < 0) return;
     this.players.splice(i, 1);
-    this.touches = this.touches.filter((t) => t !== id);
+    this.touches = this.touches.filter((t) => t.id !== id);
     this.rebuildDiscList();
   }
 
@@ -371,7 +381,7 @@ export class Simulation {
       d.xspeed += nx * kb * d.invMass;
       d.yspeed += ny * kb * d.invMass;
       kicked = true;
-      if (k === this.ball) this.touch(p.id);
+      if (k === this.ball) this.touch(p.id, true);
       events?.push({ type: 'kick', id: p.id, power: p.armedPower, charge: p.charge / Math.max(1, this.settings.chargeTicks), x: k.x, y: k.y });
     }
     if (kicked) p.kickT = 0;
@@ -489,23 +499,42 @@ export class Simulation {
       const r = b.radius + d.radius + 0.5;
       const dx = b.x - d.x;
       const dy = b.y - d.y;
-      if (dx * dx + dy * dy <= r * r) this.touch(p.id);
+      if (dx * dx + dy * dy <= r * r) this.touch(p.id, false);
     }
   }
 
-  private touch(id: number): void {
-    if (this.touches[0] === id) return;
-    this.touches = [id, ...this.touches.filter((t) => t !== id)].slice(0, 3);
+  private touch(id: number, kick: boolean): void {
+    const last = this.touches[0];
+    if (last && last.id === id) {
+      last.tick = this.tick;
+      last.kick ||= kick;
+      return;
+    }
+    this.touches.unshift({ id, tick: this.tick, kick });
+    if (this.touches.length > 8) this.touches.length = 8;
   }
 
+  /**
+   * Who scored. A defender's touch only makes it an own goal when they kicked the ball or
+   * no attacker touched it recently; a keeper merely deflecting a shot does not steal the goal.
+   */
   private attributeGoal(team: PlayingTeam): { scorer: number | null; assist: number | null; ownGoal: boolean } {
     const teamOf = (id: number) => this.getPlayer(id)?.team;
-    const scorer = this.touches[0] ?? null;
-    if (scorer === null) return { scorer: null, assist: null, ownGoal: false };
-    const ownGoal = teamOf(scorer) !== team;
-    const second = this.touches[1];
-    const assist = !ownGoal && second !== undefined && teamOf(second) === team ? second : null;
-    return { scorer, assist, ownGoal };
+    const list = this.touches;
+    if (!list.length) return { scorer: null, assist: null, ownGoal: false };
+    let i = 0;
+    if (teamOf(list[0].id) !== team) {
+      const attacker = list.findIndex((t) => teamOf(t.id) === team);
+      const defenderKicked = list.slice(0, attacker < 0 ? list.length : attacker).some((t) => t.kick);
+      if (attacker < 0 || defenderKicked || this.tick - list[attacker].tick > DEFLECTION_TICKS) {
+        return { scorer: list[0].id, assist: null, ownGoal: true };
+      }
+      i = attacker;
+    }
+    const scorer = list[i].id;
+    const next = list[i + 1];
+    const assist = next && next.id !== scorer && teamOf(next.id) === team ? next.id : null;
+    return { scorer, assist, ownGoal: false };
   }
 
   // ---- serialization ----

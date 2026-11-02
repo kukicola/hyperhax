@@ -287,6 +287,39 @@ describe('scoring', () => {
     expect(goal).toMatchObject({ team: RED, scorer: 1, ownGoal: false });
   });
 
+  describe('goal attribution', () => {
+    // Red (1, 3) attacks, blue (2) defends; the goal is scored for red.
+    const attribute = (touches: { id: number; tick: number; kick: boolean }[], tick: number) => {
+      const sim = setup();
+      sim.addPlayer(2, BLUE);
+      sim.addPlayer(3, RED);
+      const internal = sim as unknown as { touches: typeof touches; tick: number; attributeGoal(t: number): unknown };
+      internal.touches = touches;
+      internal.tick = tick;
+      return internal.attributeGoal(RED);
+    };
+
+    it('credits the shooter when the keeper only deflects it in', () => {
+      expect(attribute([{ id: 2, tick: 100, kick: false }, { id: 1, tick: 80, kick: true }, { id: 3, tick: 40, kick: true }], 110)).toEqual({
+        scorer: 1,
+        assist: 3,
+        ownGoal: false,
+      });
+    });
+
+    it('is an own goal when the defender kicks it in', () => {
+      expect(attribute([{ id: 2, tick: 100, kick: true }, { id: 1, tick: 80, kick: true }], 110)).toEqual({ scorer: 2, assist: null, ownGoal: true });
+    });
+
+    it('is an own goal when no attacker touched it recently', () => {
+      expect(attribute([{ id: 2, tick: 600, kick: false }, { id: 1, tick: 80, kick: true }], 610)).toEqual({ scorer: 2, assist: null, ownGoal: true });
+    });
+
+    it('credits the last attacker normally', () => {
+      expect(attribute([{ id: 1, tick: 100, kick: true }, { id: 2, tick: 60, kick: false }], 110)).toEqual({ scorer: 1, assist: null, ownGoal: false });
+    });
+  });
+
   it('round-trips snapshots exactly', () => {
     const a = setup();
     a.addPlayer(2, BLUE);

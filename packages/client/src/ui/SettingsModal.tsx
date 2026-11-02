@@ -2,6 +2,7 @@ import { applyPrefs, saveProfile, ZOOM_LEVELS, zoomLabel } from '../client';
 import { useStore } from '../store';
 import { Modal, ProfileForm, Slider, Toggle } from './common';
 import { ControlsList } from './Controls';
+import { GamepadTester } from './GamepadTester';
 
 export function SettingsModal() {
   const open = useStore((s) => s.settingsOpen);
@@ -50,6 +51,8 @@ export function SettingsModal() {
         <div>
           <h3 className="mb-2 font-display text-sm font-bold tracking-widest text-white/60 uppercase">Controls</h3>
           <ControlsList />
+          <h3 className="mt-5 mb-2 font-display text-sm font-bold tracking-widest text-white/60 uppercase">Gamepad test</h3>
+          <GamepadTester />
         </div>
       </div>
     </Modal>
