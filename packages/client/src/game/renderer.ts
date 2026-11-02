@@ -20,7 +20,6 @@ interface PlayerView {
   halo: Sprite;
   ring: Graphics;
   avatar: Text;
-  name: Text;
   bodyKey: string;
   ringDrawn: boolean;
   ghosts: { x: number; y: number; age: number }[];
@@ -96,7 +95,6 @@ export class Renderer {
   private playerLayer = new Container();
   private mapDiscLayer = new Container();
   private fx = new Graphics();
-  private labels = new Container();
   private mapDiscs: Container[] = [];
   private ballGlow!: Sprite;
   private players = new Map<number, PlayerView>();
@@ -165,7 +163,7 @@ export class Renderer {
     // The court, its lines and fixed discs are baked into one texture (see bake()); the
     // containers below are only rendered into it, never drawn per frame.
     this.staticRoot.addChild(this.fieldLayer, this.lines, this.staticDiscs);
-    this.world.addChild(this.staticSprite, this.under, this.ballGlow, this.discLayer, this.fx, this.labels);
+    this.world.addChild(this.staticSprite, this.under, this.ballGlow, this.discLayer, this.fx);
     this.stage.addChild(this.world);
     if (this.stadium) this.setStadium(this.stadium);
   }
@@ -290,17 +288,9 @@ export class Renderer {
       resolution: this.textResolution,
     });
     avatar.anchor.set(0.5);
-    const name = new Text({
-      text: '',
-      style: { fontFamily: FONT, fontSize: 11, fontWeight: '600', fill: 0xffffff, stroke: { color: 0x05070d, width: 3, join: 'round' } },
-      resolution: this.textResolution,
-    });
-    name.anchor.set(0.5, 0);
-    name.alpha = 0.92;
     root.addChild(halo, body, shade, avatar, ring);
     this.playerLayer.addChild(root);
-    this.labels.addChild(name);
-    v = { root, body, shade, halo, ring, avatar, name, bodyKey: '', ringDrawn: false, ghosts: [] };
+    v = { root, body, shade, halo, ring, avatar, bodyKey: '', ringDrawn: false, ghosts: [] };
     this.players.set(id, v);
     return v;
   }
@@ -309,7 +299,6 @@ export class Renderer {
     const v = this.players.get(id);
     if (!v) return;
     v.root.destroy({ children: true });
-    v.name.destroy();
     this.players.delete(id);
   }
 
@@ -334,7 +323,6 @@ export class Renderer {
         this.textResolution = res;
         for (const v of this.players.values()) {
           v.avatar.resolution = res;
-          v.name.resolution = res;
         }
       }
     }
@@ -472,9 +460,6 @@ export class Renderer {
       // Changing the style re-renders the text texture, so only do it when the label changes.
       v.avatar.style.fontSize = Math.round(r * (Array.from(label).length > 1 ? 0.95 : 1.05));
     }
-    const name = m?.name ?? '';
-    if (v.name.text !== name) v.name.text = name;
-    v.name.position.set(x, y + r + 7);
 
     // Glow: brighter while charging, always on for the local player.
     const t = p.charging ? Math.min(1, p.charge / Math.max(1, chargeTicks)) : 0;
@@ -490,7 +475,7 @@ export class Renderer {
     if (ringNeeded || v.ringDrawn) g.clear();
     v.ringDrawn = ringNeeded;
     if (p.charging) {
-      // Drawn exactly at kick reach: the ball gets kicked once it touches this ring.
+      // Drawn exactly at kick reach: releasing kick hits the ball if it is inside this ring.
       const ringR = r + KICK_MARGIN;
       g.circle(0, 0, ringR).stroke({ width: 2.5, color: 0x000000, alpha: 0.3 });
       if (t > 0) {

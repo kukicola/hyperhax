@@ -149,36 +149,37 @@ describe('charged kick', () => {
 });
 
 describe('kick reach (original margin)', () => {
-  it('kicks the ball as it enters reach while kick is held, before touching', () => {
+  it('never kicks while the button is held, even running into the ball', () => {
     const sim = setup();
     sim.phase = PHASE_PLAYING;
     const p = sim.getPlayer(1)!;
     p.disc.x = -60;
     const events: SimEvent[] = [];
-    let gapAtKick = -1;
-    for (let i = 0; i < 80 && gapAtKick < 0; i++) {
-      const gap = Math.hypot(sim.ball.x - p.disc.x, sim.ball.y - p.disc.y) - p.disc.radius - sim.ball.radius;
+    for (let i = 0; i < 80; i++) {
       sim.setInput(1, INPUT_RIGHT | INPUT_KICK);
-      sim.step(events);
-      if (events.some((e) => e.type === 'kick')) gapAtKick = gap;
-    }
-    expect(gapAtKick).toBeGreaterThan(0);
-    expect(gapAtKick).toBeLessThan(KICK_MARGIN);
-    expect(sim.ball.xspeed).toBeGreaterThan(1);
-  });
-
-  it('does not fire when pressing with the ball already at the feet, fires on release', () => {
-    const sim = setup();
-    placeAtBall(sim);
-    const events: SimEvent[] = [];
-    for (let i = 0; i < 20; i++) {
-      sim.setInput(1, INPUT_KICK);
       sim.step(events);
     }
     expect(events.some((e) => e.type === 'kick')).toBe(false);
-    sim.setInput(1, 0);
+  });
+
+  it('kicks on release from within the margin, without touching', () => {
+    const sim = setup();
+    sim.phase = PHASE_PLAYING;
+    const p = sim.getPlayer(1)!;
+    p.disc.x = -60;
+    const gap = () => Math.hypot(sim.ball.x - p.disc.x, sim.ball.y - p.disc.y) - p.disc.radius - sim.ball.radius;
+    for (let i = 0; i < 80 && gap() >= KICK_MARGIN - 0.5; i++) {
+      sim.setInput(1, INPUT_RIGHT | INPUT_KICK);
+      sim.step();
+    }
+    const at = gap();
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(KICK_MARGIN);
+    const events: SimEvent[] = [];
+    sim.setInput(1, INPUT_RIGHT);
     sim.step(events);
     expect(events.some((e) => e.type === 'kick')).toBe(true);
+    expect(sim.ball.xspeed).toBeGreaterThan(1);
   });
 });
 

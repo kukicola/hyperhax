@@ -46,8 +46,6 @@ export interface SimPlayer {
   dashT: number;
   /** Ticks since the last kick (capped), used for visuals. */
   kickT: number;
-  /** Whether the ball was within kick reach on the previous charging tick. */
-  inReach: boolean;
 }
 
 export type SimEvent =
@@ -79,7 +77,7 @@ export interface Snapshot {
 }
 
 /** Numbers per player in Snapshot.players, and the offsets of fields used outside the simulation. */
-export const PLAYER_FIELDS = 16;
+export const PLAYER_FIELDS = 15;
 export const PF_ARMED_POWER = 11;
 export const PF_DASH_T = 13;
 export const PF_KICK_T = 14;
@@ -153,7 +151,7 @@ export class Simulation {
     disc.yspeed = 0;
     return {
       id, team, disc, input: 0, prevInput: 0, charging: false, charge: 0, armed: 0, armedPower: 0,
-      dashCd: 0, dashT: CAP, kickT: CAP, inReach: false,
+      dashCd: 0, dashT: CAP, kickT: CAP,
     };
   }
 
@@ -237,21 +235,10 @@ export class Simulation {
       if (held && (prev & INPUT_KICK) === 0) {
         p.charging = true;
         p.charge = 0;
-        // A ball already at our feet does not fire the shot, so it can be wound up.
-        p.inReach = this.ballInReach(p, discs);
       }
       if (p.charging) {
         if (held) {
           if (p.charge < s.chargeTicks) p.charge++;
-          // Like the original: while kick is held, the ball gets kicked as soon as it comes
-          // within reach, without having to touch the player first.
-          const reach = this.ballInReach(p, discs);
-          if (reach && !p.inReach) {
-            p.charging = false;
-            p.armed = 1;
-            p.armedPower = kickPowerFor(s, p.charge);
-          }
-          p.inReach = reach;
         } else {
           p.charging = false;
           p.armed = s.kickGraceTicks + 1;
@@ -412,16 +399,6 @@ export class Simulation {
     events?.push({ type: 'dash', id: p.id });
   }
 
-  private ballInReach(p: SimPlayer, discs: readonly Disc[]): boolean {
-    const d = p.disc;
-    for (const k of discs) {
-      if ((k.cGroup & CF.kick) === 0 || k === d) continue;
-      const dist = Math.hypot(k.x - d.x, k.y - d.y);
-      if (dist > 0 && dist - k.radius - d.radius < KICK_MARGIN) return true;
-    }
-    return false;
-  }
-
   /**
    * Very hard shots can move the ball further than its radius in one step and pass straight
    * through a thin wall. For fast discs, stop at the first straight segment they would cross
@@ -541,7 +518,7 @@ export class Simulation {
       const d = p.disc;
       players.push(
         p.id, p.team, d.x, d.y, d.xspeed, d.yspeed, p.input, p.prevInput, p.charging ? 1 : 0, p.charge,
-        p.armed, p.armedPower, p.dashCd, p.dashT, p.kickT, p.inReach ? 1 : 0,
+        p.armed, p.armedPower, p.dashCd, p.dashT, p.kickT,
       );
     }
     return {
@@ -596,7 +573,6 @@ export class Simulation {
       p.dashCd = a[o + 12];
       p.dashT = a[o + 13];
       p.kickT = a[o + 14];
-      p.inReach = a[o + 15] === 1;
       players.push(p);
     }
     this.players = players;

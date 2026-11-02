@@ -43,7 +43,7 @@ export function ControlsCard() {
         {gamepad ? <span className="truncate">{gamepad}</span> : <span>Press any button on a gamepad to connect it</span>}
       </div>
       <p className="mt-4 text-xs leading-relaxed text-white/45">
-        Tap kick for a soft touch, hold it to wind up a rocket: the ring around your player shows the charge and your kick reach. The ball is kicked as soon as it enters the charge ring, or when you let go with it in reach. Dash bursts you forward and recharges in a few seconds. Type /help in chat for commands.
+        Tap kick for a soft touch, hold it to wind up a rocket: the ring around your player shows the charge and your kick reach. Let go to shoot: the ball is kicked if it is inside the ring, or if it reaches the ring right after you let go. Dash bursts you forward and recharges in a few seconds. Type /help in chat for commands.
       </p>
     </div>
   );
