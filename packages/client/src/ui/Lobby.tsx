@@ -1,4 +1,4 @@
-import { Lock, Play, Plus, RefreshCw, Settings, Users } from 'lucide-react';
+import { Lock, Play, Plus, RefreshCw, Settings, Trophy, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { send } from '../client';
 import { useStore } from '../store';
@@ -133,6 +133,11 @@ export function Lobby() {
                   <div className="flex items-center gap-2 font-semibold">
                     <span className="truncate">{r.name}</span>
                     {r.locked && <Lock size={13} className="text-amber-300" />}
+                    {r.ranked && (
+                      <span className="flex items-center gap-1 rounded-full bg-amber-300/10 px-2 py-0.5 font-display text-[10px] font-bold tracking-wider text-amber-200/90 uppercase">
+                        <Trophy size={10} /> Ranked
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-white/45">
                     {r.map} · {r.players}/{r.maxPlayers} players

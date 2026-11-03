@@ -61,9 +61,18 @@ describe('server', () => {
     b.send({ t: 'joinRoom', id: rooms.rooms[0].id, password: 'pw' });
     await b.wait('joined');
 
+    expect(joined.room.ranked).toBe(true);
+    a.send({ t: 'settings', settings: {}, ranked: false });
+    expect((await b.wait('room', (m) => !m.room.ranked)).room.ranked).toBe(false);
+
     a.send({ t: 'setTeam', id: idA, team: RED });
     a.send({ t: 'start' });
     await a.wait('gameStart');
+    // Ranked cannot be switched during a match.
+    a.send({ t: 'settings', settings: {}, ranked: true });
+    a.send({ t: 'chat', text: 'after-toggle' });
+    await b.wait('chat', (m) => m.text === 'after-toggle');
+    expect(b.msgs.filter((m) => m.t === 'room').every((m) => m.t === 'room' && !m.room.ranked)).toBe(true);
     const first = await a.wait('s');
     const s0 = decode<Snapshot>(first.s);
     expect(s0.players.length).toBe(PLAYER_FIELDS);

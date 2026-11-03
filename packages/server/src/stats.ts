@@ -120,7 +120,7 @@ export class MatchStats {
     return out;
   }
 
-  summary(sim: Simulation, map: string, winner: 1 | 2, rated: boolean, ratings: Map<string, { before: number; after: number }>, mvp: string | null): MatchSummary {
+  summary(sim: Simulation, map: string, winner: 1 | 2, ranked: boolean, rated: boolean, ratings: Map<string, { before: number; after: number }>, mvp: string | null): MatchSummary {
     const total = this.teamTicks[0] + this.teamTicks[1];
     const players: MatchPlayerStats[] = [...this.lines.values()]
       .map((l) => ({
@@ -148,6 +148,7 @@ export class MatchStats {
       duration: Math.round(sim.time),
       map,
       possession: total ? [this.teamTicks[0] / total, this.teamTicks[1] / total] : [0.5, 0.5],
+      ranked,
       rated,
       players,
     };

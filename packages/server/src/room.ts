@@ -35,6 +35,7 @@ export class Room {
   adminId = 0;
   settings: GameSettings = { ...DEFAULT_SETTINGS };
   teamsLocked = false;
+  ranked = true;
   mapId = DEFAULT_MAP_ID;
   mapSource = BUILTIN_MAPS[0].source;
   stadium: Stadium = parseStadium(this.mapSource);
@@ -68,6 +69,7 @@ export class Room {
       locked: this.password !== '',
       playing: this.playing,
       map: this.stadium.name,
+      ranked: this.ranked,
     };
   }
 
@@ -90,6 +92,7 @@ export class Room {
       })),
       settings: this.settings,
       teamsLocked: this.teamsLocked,
+      ranked: this.ranked,
       mapId: this.mapId,
       mapName: this.stadium.name,
       playing: this.playing,
@@ -229,11 +232,11 @@ export class Room {
       const team = this.teams.get(m.id);
       return m.profile && (team === RED || team === BLUE) ? [{ profileId: m.profile.id, team: team as 1 | 2 }] : [];
     });
-    // Only matches with someone on both sides count.
-    const rated = teams.some((t) => t.team === RED) && teams.some((t) => t.team === BLUE);
+    // Only ranked matches with someone on both sides count.
+    const rated = this.ranked && teams.some((t) => t.team === RED) && teams.some((t) => t.team === BLUE);
     const mvp = stats.mvp(winner);
     const ratings = this.store.applyMatch({ winner, teams, stats: stats.careers(), mvp }, rated);
-    this.broadcast({ t: 'matchEnd', summary: stats.summary(sim, this.stadium.name, winner, rated, ratings, mvp) });
+    this.broadcast({ t: 'matchEnd', summary: stats.summary(sim, this.stadium.name, winner, this.ranked, rated, ratings, mvp) });
     for (const m of this.members) {
       const p = m.profile && this.store.get(m.profile.id);
       if (p) {
@@ -329,9 +332,16 @@ export class Room {
     this.broadcastState();
   }
 
-  updateSettings(patch: Partial<GameSettings>, teamsLocked?: boolean): void {
+  updateSettings(patch: Partial<GameSettings>, teamsLocked?: boolean, ranked?: boolean): void {
     if (typeof teamsLocked === 'boolean') this.teamsLocked = teamsLocked;
-    if (!this.sim) this.settings = sanitizeSettings(this.settings, patch);
+    if (!this.sim) {
+      this.settings = sanitizeSettings(this.settings, patch);
+      // Not switchable mid-match, so nobody can make a lost game unranked.
+      if (typeof ranked === 'boolean' && ranked !== this.ranked) {
+        this.ranked = ranked;
+        this.system(ranked ? 'Matches are now ranked' : 'Matches are now unranked: ratings and stats will not change');
+      }
+    }
     this.broadcastState();
   }
 

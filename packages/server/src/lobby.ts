@@ -172,7 +172,7 @@ export class Lobby {
         if (admin) room.togglePause();
         break;
       case 'settings':
-        if (admin && msg.settings && typeof msg.settings === 'object') room.updateSettings(msg.settings, msg.teamsLocked);
+        if (admin && msg.settings && typeof msg.settings === 'object') room.updateSettings(msg.settings, msg.teamsLocked, msg.ranked);
         break;
       case 'randomize':
         if (admin) room.randomize();

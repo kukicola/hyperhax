@@ -17,6 +17,7 @@ export interface RoomSummary {
   locked: boolean;
   playing: boolean;
   map: string;
+  ranked: boolean;
 }
 
 export interface CareerStats {
@@ -69,7 +70,9 @@ export interface MatchSummary {
   map: string;
   /** Possession share of red and blue (0..1). */
   possession: [number, number];
-  /** False when the match did not count for ratings (e.g. a team was empty). */
+  /** The room was set to ranked when the match was played. */
+  ranked: boolean;
+  /** Whether it counted for ratings: ranked, with players on both teams. */
   rated: boolean;
   players: MatchPlayerStats[];
 }
@@ -94,6 +97,8 @@ export interface RoomState {
   players: PlayerInfo[];
   settings: GameSettings;
   teamsLocked: boolean;
+  /** Matches update ratings and career stats. */
+  ranked: boolean;
   mapId: string;
   mapName: string;
   playing: boolean;
@@ -120,7 +125,7 @@ export type ClientMessage =
   | { t: 'start' }
   | { t: 'stop' }
   | { t: 'pause' }
-  | { t: 'settings'; settings: Partial<GameSettings>; teamsLocked?: boolean }
+  | { t: 'settings'; settings: Partial<GameSettings>; teamsLocked?: boolean; ranked?: boolean }
   | { t: 'setMap'; id: string }
   | { t: 'uploadMap'; source: string }
   | { t: 'randomize' }

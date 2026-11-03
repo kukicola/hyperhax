@@ -113,7 +113,7 @@ describe('a full match', () => {
     clearInterval(drive);
 
     const s = end.summary;
-    expect(s).toMatchObject({ red: 1, blue: 0, winner: RED, rated: true });
+    expect(s).toMatchObject({ red: 1, blue: 0, winner: RED, ranked: true, rated: true });
     const a = s.players.find((p) => p.name === 'Alice')!;
     expect(a).toMatchObject({ goals: 1, mvp: true, ratingBefore: 1000, ratingAfter: 1016 });
     expect(a.shotsOnTarget).toBeGreaterThanOrEqual(1);

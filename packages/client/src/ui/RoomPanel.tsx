@@ -149,7 +149,7 @@ export function RoomPanel() {
             <h2 className="truncate font-display text-2xl font-bold">{room.name}</h2>
             <p className="text-xs text-white/45">
               {room.mapName} · {room.players.length}/{room.maxPlayers} players · {s.scoreLimit ? `first to ${s.scoreLimit}` : 'no score limit'} ·{' '}
-              {s.timeLimit ? `${s.timeLimit} min` : 'no time limit'}
+              {s.timeLimit ? `${s.timeLimit} min` : 'no time limit'} · {room.ranked ? 'ranked' : 'unranked'}
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -240,6 +240,12 @@ export function RoomPanel() {
             </div>
             <div className="flex flex-wrap items-center gap-6 px-1">
               <Toggle label="Lock teams" checked={room.teamsLocked} onChange={(v) => send({ t: 'settings', settings: {}, teamsLocked: v })} />
+              <Toggle
+                label="Ranked"
+                checked={room.ranked}
+                disabled={room.playing}
+                onChange={(v) => send({ t: 'settings', settings: {}, ranked: v })}
+              />
               <span className="text-xs text-white/40">Click or right-click a player to move them, make them admin or kick them. Drag to move between teams.</span>
             </div>
             <AdminSettings settings={s} disabled={room.playing} />

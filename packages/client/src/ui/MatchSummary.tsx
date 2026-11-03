@@ -104,7 +104,7 @@ export function MatchSummary() {
             </div>
             <div className="mt-1 text-sm text-white/50">
               {summary.map} · {fmt(summary.duration)}
-              {!summary.rated && ' · not rated (a team was empty)'}
+              {!summary.ranked ? ' · unranked match' : !summary.rated && ' · not rated (a team was empty)'}
             </div>
           </div>
           <div className="flex items-center gap-4">
