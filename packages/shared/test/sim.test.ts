@@ -265,6 +265,40 @@ describe('dash', () => {
   });
 });
 
+describe('match stat events', () => {
+  it('marks a shot towards the opponents goal as on target', () => {
+    const sim = setup();
+    sim.ball.x = 300;
+    placeAtBall(sim);
+    const events: SimEvent[] = [];
+    sim.setInput(1, INPUT_KICK);
+    sim.step(events);
+    sim.setInput(1, 0);
+    sim.step(events);
+    const kick = events.find((e) => e.type === 'kick');
+    expect(kick).toMatchObject({ onTarget: true });
+    expect((kick as { speed: number }).speed).toBeGreaterThan(1);
+  });
+
+  it('counts a save when a defender stops an attacker shot', () => {
+    const sim = setup();
+    sim.addPlayer(2, BLUE);
+    sim.phase = PHASE_PLAYING;
+    // Red shoots towards the blue goal, the blue keeper stands in the way.
+    sim.ball.x = 300;
+    placeAtBall(sim);
+    const keeper = sim.getPlayer(2)!;
+    keeper.disc.x = 420;
+    keeper.disc.y = 0;
+    const events: SimEvent[] = [];
+    sim.setInput(1, INPUT_KICK);
+    sim.step(events);
+    sim.setInput(1, 0);
+    for (let i = 0; i < 60; i++) sim.step(events);
+    expect(events.filter((e) => e.type === 'save')).toEqual([{ type: 'save', id: 2 }]);
+  });
+});
+
 describe('kick-off reset', () => {
   it('makes dash available again', () => {
     const sim = setup();

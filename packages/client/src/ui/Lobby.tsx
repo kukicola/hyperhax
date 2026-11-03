@@ -4,6 +4,7 @@ import { send } from '../client';
 import { useStore } from '../store';
 import { AvatarBadge, Logo, Modal } from './common';
 import { ControlsCard } from './Controls';
+import { Leaderboard } from './Leaderboard';
 
 function CreateRoom({ onClose }: { onClose: () => void }) {
   const name = useStore((s) => s.prefs.name);
@@ -70,6 +71,7 @@ function PasswordPrompt({ id, onClose }: { id: string; onClose: () => void }) {
 export function Lobby() {
   const rooms = useStore((s) => s.rooms);
   const prefs = useStore((s) => s.prefs);
+  const rating = useStore((s) => s.profile?.rating);
   const status = useStore((s) => s.status);
   const [creating, setCreating] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
@@ -89,6 +91,7 @@ export function Lobby() {
           <button className="btn btn-ghost !py-1.5 !pl-1.5" onClick={() => useStore.setState({ settingsOpen: true })}>
             <AvatarBadge avatar={prefs.avatar} name={prefs.name} team={1} size={28} />
             <span className="max-w-40 truncate">{prefs.name}</span>
+            {rating !== undefined && <span className="font-display text-xs font-bold text-accent">{rating}</span>}
             <Settings size={15} className="text-white/50" />
           </button>
         </div>
@@ -145,7 +148,8 @@ export function Lobby() {
             ))}
           </div>
         </section>
-        <aside className="scrollbar-thin min-h-0 overflow-y-auto">
+        <aside className="scrollbar-thin min-h-0 space-y-6 overflow-y-auto">
+          <Leaderboard />
           <ControlsCard />
         </aside>
       </div>

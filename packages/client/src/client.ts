@@ -1,9 +1,10 @@
-import { PROTOCOL_VERSION, RED, type ClientMessage, type ServerMessage } from '@hyperhax/shared';
+import { PROTOCOL_VERSION, RED, SPEED_TO_KMH, type ClientMessage, type ServerMessage } from '@hyperhax/shared';
 import confetti from 'canvas-confetti';
 import { audio } from './game/audio';
 import { InputManager } from './game/input';
 import { TEAM_COLORS, type Renderer } from './game/renderer';
 import { GameSession } from './game/session';
+import { forgetRoom, identityToken, rememberRoom, roomToRejoin } from './identity';
 import { Connection } from './net/connection';
 import { useStore, type Hud } from './store';
 
@@ -14,9 +15,26 @@ export const input = new InputManager();
 let renderer: Renderer | null = null;
 let bannerKey = 1;
 
+/** Password typed for the room being joined, remembered for automatic rejoins. */
+let roomPassword = '';
+let rejoining = false;
+
 export function send(msg: ClientMessage): void {
+  if (msg.t === 'createRoom' || msg.t === 'joinRoom') roomPassword = msg.password;
+  if (msg.t === 'leaveRoom') forgetRoom();
   conn.send(msg);
 }
+
+function saveRoom(): void {
+  const room = get().room;
+  if (!room) return;
+  const team = room.players.find((p) => p.id === get().myId)?.team ?? 0;
+  rememberRoom({ id: room.id, name: room.name, password: roomPassword, team });
+}
+
+// Keep the rejoin record fresh while in a room, and at the moment the page goes away.
+setInterval(saveRoom, 10_000);
+window.addEventListener('pagehide', saveRoom);
 
 export function attachRenderer(r: Renderer | null): void {
   renderer = r;
@@ -91,20 +109,39 @@ function handle(msg: ServerMessage): void {
       set({ rooms: msg.rooms });
       break;
     case 'joined':
-      set({ room: msg.room, chat: [], panelOpen: true, banner: null });
+      set({ room: msg.room, chat: [], panelOpen: true, banner: null, matchSummary: null });
+      if (rejoining) get().toast(`Rejoined ${msg.room.name}`, 'success');
+      rejoining = false;
+      saveRoom();
+      break;
+    case 'me':
+      set({ profile: msg.profile });
+      break;
+    case 'leaderboard':
+      set({ leaderboard: msg.entries });
+      break;
+    case 'matchEnd':
+      // Let the victory banner play first.
+      setTimeout(() => set({ matchSummary: msg.summary }), 2500);
       break;
     case 'room': {
       const wasPlaying = get().room?.playing;
       set({ room: msg.room });
       if (wasPlaying && !msg.room.playing) set({ panelOpen: true });
+      saveRoom();
       break;
     }
     case 'left':
       session.stopGame();
-      set({ room: null, banner: null });
+      set({ room: null, banner: null, matchSummary: null });
+      forgetRoom();
       if (msg.reason) get().toast(`You left the room: ${msg.reason}`, 'error');
       break;
     case 'error':
+      if (rejoining) {
+        rejoining = false;
+        forgetRoom();
+      }
       get().toast(msg.message, 'error');
       break;
     case 'chat':
@@ -131,7 +168,7 @@ function handle(msg: ServerMessage): void {
       break;
     case 'gameStart':
       session.startGame(msg.settings);
-      set({ panelOpen: false, banner: null, hud: { red: 0, blue: 0, seconds: 0, phase: 0, overtime: false, pauseCountdown: 0 } });
+      set({ panelOpen: false, banner: null, matchSummary: null, hud: { red: 0, blue: 0, seconds: 0, phase: 0, overtime: false, pauseCountdown: 0 } });
       break;
     case 'gameStop':
       session.stopGame();
@@ -148,7 +185,7 @@ function handle(msg: ServerMessage): void {
       const assist = nameOf(msg.assist);
       let subtitle = scorer ? (msg.ownGoal ? `Own goal · ${scorer}` : scorer) : undefined;
       if (subtitle && assist) subtitle += `  ·  assist ${assist}`;
-      if (subtitle) subtitle += `  ·  ${(msg.speed * 10).toFixed(0)} km/h`;
+      if (subtitle) subtitle += `  ·  ${Math.round(msg.speed * SPEED_TO_KMH)} km/h`;
       set({ banner: { key: bannerKey++, kind: 'goal', team: msg.team, title: msg.ownGoal ? 'OWN GOAL' : 'GOAL!', subtitle } });
       if (get().prefs.rumble && teamOf(get().myId) === msg.team) input.rumble(0.8, 0.8, 400);
       break;
@@ -173,7 +210,15 @@ function handle(msg: ServerMessage): void {
 
 function hello(): void {
   const { name, avatar } = get().prefs;
-  if (name) send({ t: 'hello', v: PROTOCOL_VERSION, name, avatar });
+  if (!name) return;
+  send({ t: 'hello', v: PROTOCOL_VERSION, name, avatar, token: identityToken() });
+  // Back into the room we were in before a disconnect or reload.
+  const last = roomToRejoin();
+  if (last) {
+    rejoining = true;
+    roomPassword = last.password;
+    send({ t: 'rejoin', id: last.id, name: last.name, password: last.password, team: last.team });
+  }
 }
 
 export const conn = new Connection(
@@ -181,6 +226,7 @@ export const conn = new Connection(
   (status) => {
     set({ status });
     if (status === 'closed' && get().room) {
+      saveRoom();
       session.stopGame();
       set({ room: null });
       get().toast('Connection lost, reconnecting…', 'error');

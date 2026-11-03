@@ -2,7 +2,7 @@ import { Packr } from 'msgpackr';
 import type { TeamId } from './constants';
 import type { GameSettings } from './settings';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const MAX_NAME = 20;
 export const MAX_AVATAR = 2;
 export const MAX_CHAT = 140;
@@ -19,8 +19,65 @@ export interface RoomSummary {
   map: string;
 }
 
+export interface CareerStats {
+  games: number;
+  wins: number;
+  losses: number;
+  goals: number;
+  assists: number;
+  ownGoals: number;
+  saves: number;
+  shots: number;
+  mvps: number;
+}
+
+/** Public part of a persistent player profile. */
+export interface ProfileSummary extends CareerStats {
+  id: string;
+  name: string;
+  avatar: string;
+  rating: number;
+}
+
+export interface MatchPlayerStats {
+  profileId: string;
+  name: string;
+  avatar: string;
+  team: 1 | 2;
+  goals: number;
+  assists: number;
+  ownGoals: number;
+  /** Kicks whose path headed into the opponents' goal. */
+  shotsOnTarget: number;
+  saves: number;
+  touches: number;
+  /** Share of the match this player had the ball (0..1). */
+  possession: number;
+  /** Fastest kick, km/h. */
+  fastestShot: number;
+  mvp: boolean;
+  ratingBefore: number;
+  ratingAfter: number;
+}
+
+export interface MatchSummary {
+  red: number;
+  blue: number;
+  winner: 1 | 2;
+  /** Seconds played. */
+  duration: number;
+  map: string;
+  /** Possession share of red and blue (0..1). */
+  possession: [number, number];
+  /** False when the match did not count for ratings (e.g. a team was empty). */
+  rated: boolean;
+  players: MatchPlayerStats[];
+}
+
 export interface PlayerInfo {
   id: number;
+  profileId: string;
+  rating: number;
   name: string;
   avatar: string;
   team: TeamId;
@@ -44,7 +101,12 @@ export interface RoomState {
 }
 
 export type ClientMessage =
-  | { t: 'hello'; v: number; name: string; avatar: string }
+  /** token: the browser's secret identity; the server keeps a profile per token. */
+  | { t: 'hello'; v: number; name: string; avatar: string; token?: string }
+  /** Get back into a room after a disconnect or reload; recreates it if the server restarted. */
+  | { t: 'rejoin'; id: string; name: string; password: string; team: TeamId }
+  | { t: 'leaderboard' }
+  | { t: 'balanceTeams' }
   | { t: 'profile'; name: string; avatar: string }
   | { t: 'listRooms' }
   | { t: 'createRoom'; name: string; password: string; maxPlayers: number }
@@ -70,6 +132,9 @@ export type ChatKind = 'chat' | 'system' | 'goal' | 'join' | 'leave';
 
 export type ServerMessage =
   | { t: 'welcome'; id: number }
+  | { t: 'me'; profile: ProfileSummary }
+  | { t: 'leaderboard'; entries: ProfileSummary[] }
+  | { t: 'matchEnd'; summary: MatchSummary }
   | { t: 'rooms'; rooms: RoomSummary[] }
   | { t: 'joined'; room: RoomState }
   | { t: 'left'; reason?: string }

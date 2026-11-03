@@ -17,6 +17,7 @@ import {
 import type { WebSocket } from 'ws';
 import { Conn } from './conn';
 import { Room } from './room';
+import type { ProfileStore } from './store';
 
 const MAX_ROOMS = 50;
 
@@ -27,6 +28,8 @@ const clean = (s: unknown, max: number): string =>
 const cleanAvatar = (s: unknown): string => Array.from(clean(s, 16)).slice(0, MAX_AVATAR).join('');
 
 export class Lobby {
+  constructor(private readonly store: ProfileStore) {}
+
   readonly rooms = new Map<string, Room>();
   readonly conns = new Set<Conn>();
   private roomsDirty = false;
@@ -70,6 +73,7 @@ export class Lobby {
       return;
     }
     if (msg.t === 'hello' || msg.t === 'profile') {
+      if (msg.t === 'profile' && !c.token) return;
       if (msg.t === 'hello' && msg.v !== PROTOCOL_VERSION) {
         c.send({ t: 'error', message: 'Your client is out of date, please refresh the page.' });
         return;
@@ -77,6 +81,13 @@ export class Lobby {
       c.name = clean(msg.name, MAX_NAME) || `Player ${c.id}`;
       c.avatar = cleanAvatar(msg.avatar);
       c.hello = true;
+      if (msg.t === 'hello') {
+        // Browsers without a token (old clients, tests) get a throwaway profile.
+        const token = typeof msg.token === 'string' && msg.token.length >= 16 ? msg.token.slice(0, 128) : randomBytes(16).toString('hex');
+        c.token = token;
+      }
+      c.profile = this.store.login(c.token, c.name, c.avatar);
+      c.send({ t: 'me', profile: c.profile });
       if (msg.t === 'hello') c.send({ t: 'rooms', rooms: this.roomList() });
       else c.room?.broadcastState();
       return;
@@ -94,9 +105,32 @@ export class Lobby {
         const id = randomBytes(4).toString('hex');
         const name = clean(msg.name, MAX_ROOM_NAME) || `${c.name}'s room`;
         const maxPlayers = Math.min(30, Math.max(2, Math.round(Number(msg.maxPlayers) || 12)));
-        const r = new Room(id, name, clean(msg.password, 64), maxPlayers, () => this.markRoomsDirty());
+        const r = new Room(id, name, clean(msg.password, 64), maxPlayers, this.store, () => this.markRoomsDirty());
         this.rooms.set(id, r);
         r.join(c);
+        return;
+      }
+      case 'leaderboard':
+        c.send({ t: 'leaderboard', entries: this.store.leaderboard() });
+        return;
+      case 'rejoin': {
+        const id = String(msg.id);
+        if (!/^[0-9a-f]{4,16}$/.test(id)) return;
+        const team = [0, 1, 2].includes(msg.team) ? (msg.team as TeamId) : 0;
+        let r = this.rooms.get(id);
+        if (r === room && r) return;
+        if (!r) {
+          // The room is gone (e.g. the server restarted): bring it back under the same id.
+          if (this.rooms.size >= MAX_ROOMS) return c.send({ t: 'error', message: 'Too many rooms, try again later.' });
+          r = new Room(id, clean(msg.name, MAX_ROOM_NAME) || `${c.name}'s room`, clean(msg.password, 64), 12, this.store, () => this.markRoomsDirty());
+          this.rooms.set(id, r);
+        } else if (r.password && r.password !== msg.password) {
+          return c.send({ t: 'error', message: 'Could not rejoin: wrong password.' });
+        } else if (r.members.length >= r.maxPlayers) {
+          return c.send({ t: 'error', message: 'Could not rejoin: the room is full.' });
+        }
+        room?.leave(c);
+        r.join(c, team);
         return;
       }
       case 'joinRoom': {
@@ -145,6 +179,9 @@ export class Lobby {
         break;
       case 'swapTeams':
         if (admin) room.swapTeams();
+        break;
+      case 'balanceTeams':
+        if (admin) room.balanceTeams();
         break;
       case 'setMap': {
         const map = BUILTIN_MAPS.find((m) => m.id === msg.id);

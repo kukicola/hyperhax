@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { TICK_MS } from '@hyperhax/shared';
 import { WebSocketServer } from 'ws';
 import { Lobby } from './lobby';
+import { ProfileStore } from './store';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const STATIC_DIR = resolve(process.env.STATIC_DIR ?? join(here, '../../client/dist'));
+const DATA_DIR = resolve(process.env.DATA_DIR ?? join(here, '../data'));
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -46,7 +48,15 @@ const http = createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 
-const lobby = new Lobby();
+const store = new ProfileStore(join(DATA_DIR, 'profiles.json'));
+const lobby = new Lobby(store);
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    store.flush();
+    process.exit(0);
+  });
+}
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 512 * 1024 });
 wss.on('connection', (ws) => lobby.connect(ws));
 

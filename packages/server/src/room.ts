@@ -7,6 +7,7 @@ import {
   INPUT_DASH,
   parseStadium,
   PAUSED,
+  PHASE_PLAYING,
   RED,
   sanitizeSettings,
   Simulation,
@@ -22,6 +23,8 @@ import {
   type TeamId,
 } from '@hyperhax/shared';
 import type { Conn } from './conn';
+import { MatchStats } from './stats';
+import type { ProfileStore } from './store';
 
 /** Inputs beyond this many queued ticks are collapsed so a lagging client catches up. */
 const MAX_QUEUE = 4;
@@ -36,6 +39,7 @@ export class Room {
   mapSource = BUILTIN_MAPS[0].source;
   stadium: Stadium = parseStadium(this.mapSource);
   sim: Simulation | null = null;
+  private stats: MatchStats | null = null;
   private events: SimEvent[] = [];
 
   constructor(
@@ -43,6 +47,7 @@ export class Room {
     public name: string,
     readonly password: string,
     readonly maxPlayers: number,
+    private readonly store: ProfileStore,
     private readonly onChange: () => void,
   ) {}
 
@@ -75,6 +80,8 @@ export class Room {
       adminId: this.adminId,
       players: this.members.map((c): PlayerInfo => ({
         id: c.id,
+        profileId: c.profile?.id ?? '',
+        rating: c.profile ? this.store.rating(c.profile.id) : 0,
         name: c.name,
         avatar: c.avatar,
         team: this.teams.get(c.id) ?? SPECTATORS,
@@ -108,9 +115,10 @@ export class Room {
     return c.id === this.adminId;
   }
 
-  join(c: Conn): void {
+  join(c: Conn, team: TeamId = SPECTATORS): void {
     this.members.push(c);
-    this.teams.set(c.id, SPECTATORS);
+    this.teams.set(c.id, team);
+    if (this.sim && team !== SPECTATORS) this.sim.addPlayer(c.id, team);
     c.room = this;
     c.resetInputs();
     if (this.adminId === 0) this.adminId = c.id;
@@ -211,6 +219,52 @@ export class Room {
     this.broadcastState();
   }
 
+  /** Records the finished match: careers and ratings, then the summary for everyone. */
+  private finishMatch(winner: 1 | 2): void {
+    const sim = this.sim;
+    const stats = this.stats;
+    if (!sim || !stats) return;
+    this.stats = null;
+    const teams = this.members.flatMap((m) => {
+      const team = this.teams.get(m.id);
+      return m.profile && (team === RED || team === BLUE) ? [{ profileId: m.profile.id, team: team as 1 | 2 }] : [];
+    });
+    // Only matches with someone on both sides count.
+    const rated = teams.some((t) => t.team === RED) && teams.some((t) => t.team === BLUE);
+    const mvp = stats.mvp(winner);
+    const ratings = this.store.applyMatch({ winner, teams, stats: stats.careers(), mvp }, rated);
+    this.broadcast({ t: 'matchEnd', summary: stats.summary(sim, this.stadium.name, winner, rated, ratings, mvp) });
+    for (const m of this.members) {
+      const p = m.profile && this.store.get(m.profile.id);
+      if (p) {
+        m.profile = p;
+        m.send({ t: 'me', profile: p });
+      }
+    }
+    this.broadcastState();
+  }
+
+  /** Splits the players currently in teams (or everyone, if fewer than two are) by rating. */
+  balanceTeams(): void {
+    if (this.sim) return;
+    let pool = this.members.filter((m) => this.teams.get(m.id) !== SPECTATORS);
+    if (pool.length < 2) pool = [...this.members];
+    const rating = (m: Conn) => (m.profile ? this.store.rating(m.profile.id) : 0);
+    pool.sort((a, b) => rating(b) - rating(a));
+    const cap = Math.ceil(pool.length / 2);
+    const sum = { [RED]: 0, [BLUE]: 0 };
+    const count = { [RED]: 0, [BLUE]: 0 };
+    for (const m of pool) {
+      let team: 1 | 2 = sum[RED] <= sum[BLUE] ? RED : BLUE;
+      if (count[team] >= cap) team = team === RED ? BLUE : RED;
+      this.teams.set(m.id, team);
+      sum[team] += rating(m);
+      count[team]++;
+    }
+    this.system(`Teams balanced by rating (avg ${Math.round(sum[RED] / Math.max(1, count[RED]))} vs ${Math.round(sum[BLUE] / Math.max(1, count[BLUE]))})`);
+    this.broadcastState();
+  }
+
   swapTeams(): void {
     if (this.sim) return;
     for (const [id, team] of this.teams) {
@@ -246,6 +300,10 @@ export class Room {
   start(): void {
     if (this.sim) return;
     const sim = new Simulation(this.stadium, this.settings);
+    this.stats = new MatchStats((connId) => {
+      const m = this.members.find((x) => x.id === connId);
+      return m?.profile ? { connId, profileId: m.profile.id, name: m.name, avatar: m.avatar } : undefined;
+    });
     for (const c of this.members) {
       const team = this.teams.get(c.id) ?? SPECTATORS;
       if (team !== SPECTATORS) sim.addPlayer(c.id, team);
@@ -314,6 +372,7 @@ export class Room {
 
     this.events.length = 0;
     sim.step(this.events);
+    this.stats?.tick(sim, this.events, sim.phase === PHASE_PLAYING);
     for (const e of this.events) this.handleEvent(e);
     if (!this.sim || !sendSnapshot) return;
 
@@ -339,6 +398,7 @@ export class Room {
       }
       case 'victory':
         this.broadcast({ t: 'victory', team: e.team });
+        this.finishMatch(e.team);
         this.system(`🏆 ${e.team === RED ? 'Red' : 'Blue'} team wins ${this.sim?.red}–${this.sim?.blue}!`, 'goal');
         break;
       case 'gameover':

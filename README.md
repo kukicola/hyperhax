@@ -38,6 +38,17 @@ Other scripts: `npm test` (vitest), `npm run typecheck`.
   *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
 - Stadiums: **Futsal x3** (default) and **Futsal x2**, a smaller 2v2 version of it, are built in; admins can load any HaxBall `.hbs` file. Every stadium is drawn with the HyperHax court style (lit court, glowing lines, team-tinted halves and nets) while the geometry stays exactly as defined.
 
+## Profiles, stats and rejoin
+
+- Each browser gets a secret identity token (local storage); the server keeps a profile per token with a
+  rating (Elo on team averages, starting at 1000) and career totals. The lobby shows a leaderboard, and
+  admins can **Balance teams** by rating.
+- Every finished match shows a summary: goals, assists, shots on target, saves, possession, fastest shot,
+  MVP and rating changes. Only matches with players on both teams are rated.
+- After a disconnect or page reload, the client rejoins its room and team automatically (for 2 minutes). If
+  the server restarted, the room is recreated with the same name and the first player back becomes admin.
+- Profiles are stored in `packages/server/data/profiles.json` (override with `DATA_DIR`).
+
 ## Architecture
 
 ```

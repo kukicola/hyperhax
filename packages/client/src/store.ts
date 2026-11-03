@@ -1,4 +1,4 @@
-import type { ChatKind, RoomState, RoomSummary } from '@hyperhax/shared';
+import type { ChatKind, MatchSummary, ProfileSummary, RoomState, RoomSummary } from '@hyperhax/shared';
 import { create } from 'zustand';
 import { loadPrefs, savePrefs, type Prefs } from './prefs';
 
@@ -47,6 +47,11 @@ interface State {
   panelOpen: boolean;
   settingsOpen: boolean;
   gamepad: string | null;
+  /** Our persistent profile (rating, career stats). */
+  profile: ProfileSummary | null;
+  leaderboard: ProfileSummary[];
+  /** End-of-match statistics, shown until dismissed. */
+  matchSummary: MatchSummary | null;
   setPrefs(p: Partial<Prefs>): void;
   addChat(line: Omit<ChatLine, 'id'>): void;
   toast(text: string, tone?: Toast['tone']): void;
@@ -67,6 +72,9 @@ export const useStore = create<State>((set, get) => ({
   panelOpen: true,
   settingsOpen: false,
   gamepad: null,
+  profile: null,
+  leaderboard: [],
+  matchSummary: null,
   setPrefs(p) {
     const prefs = { ...get().prefs, ...p };
     savePrefs(prefs);

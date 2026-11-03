@@ -49,7 +49,10 @@ export interface SimPlayer {
 }
 
 export type SimEvent =
-  | { type: 'kick'; id: number; power: number; charge: number; x: number; y: number }
+  /** onTarget: the ball's path after the kick heads into the opponents' goal. speed: ball speed after the kick. */
+  | { type: 'kick'; id: number; power: number; charge: number; x: number; y: number; onTarget: boolean; speed: number }
+  /** A defender touched a ball an opponent had sent towards their goal. */
+  | { type: 'save'; id: number }
   | { type: 'dash'; id: number }
   | { type: 'goal'; team: PlayingTeam; scorer: number | null; assist: number | null; ownGoal: boolean; speed: number }
   | { type: 'victory'; team: PlayingTeam }
@@ -88,6 +91,15 @@ const axes = { x: 0, y: 0 };
 /** An attacker's touch this recent still owns a goal that a defender only deflected in. */
 const DEFLECTION_TICKS = 180;
 
+function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
+  const cross = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const d1 = cross(cx, cy, dx, dy, ax, ay);
+  const d2 = cross(cx, cy, dx, dy, bx, by);
+  const d3 = cross(ax, ay, bx, by, cx, cy);
+  const d4 = cross(ax, ay, bx, by, dx, dy);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+
 interface Touch {
   id: number;
   tick: number;
@@ -115,6 +127,8 @@ export class Simulation {
   /** Most recent ball touchers (player ids), newest first. */
   /** Recent ball touches, newest first; consecutive touches by one player are merged. */
   private touches: Touch[] = [];
+  /** Players who touched the ball during the current tick. */
+  private touchedNow: number[] = [];
   private outTicks = 0;
   private discPool = new Map<number, Disc>();
 
@@ -235,6 +249,10 @@ export class Simulation {
     const s = this.settings;
     const pp = this.stadium.playerPhysics;
     const discs = this.allDiscs;
+    // For saves: the goal the ball is heading into before anyone touches it this tick.
+    const threat = this.phase === PHASE_PLAYING ? this.goalHeading() : SPECTATORS;
+    const threatBy = this.touches[0]?.id;
+    this.touchedNow.length = 0;
 
     for (const p of this.players) {
       const d = p.disc;
@@ -282,6 +300,11 @@ export class Simulation {
     this.preventTunneling(discs);
     stepWorld(discs, this.stadium);
     this.trackTouches();
+    if (threat !== SPECTATORS && events && threatBy !== undefined) {
+      const shooterTeam = this.getPlayer(threatBy)?.team;
+      const saver = shooterTeam !== threat ? this.touchedNow.find((id) => this.getPlayer(id)?.team === threat) : undefined;
+      if (saver !== undefined) events.push({ type: 'save', id: saver });
+    }
 
     switch (this.phase) {
       case PHASE_KICKOFF: {
@@ -382,7 +405,13 @@ export class Simulation {
       d.yspeed += ny * kb * d.invMass;
       kicked = true;
       if (k === this.ball) this.touch(p.id, true);
-      events?.push({ type: 'kick', id: p.id, power: p.armedPower, charge: p.charge / Math.max(1, this.settings.chargeTicks), x: k.x, y: k.y });
+      if (events) {
+        const heading = k === this.ball ? this.goalHeading() : SPECTATORS;
+        events.push({
+          type: 'kick', id: p.id, power: p.armedPower, charge: p.charge / Math.max(1, this.settings.chargeTicks), x: k.x, y: k.y,
+          onTarget: heading !== SPECTATORS && heading !== p.team, speed: Math.hypot(k.xspeed, k.yspeed),
+        });
+      }
     }
     if (kicked) p.kickT = 0;
     return kicked;
@@ -503,7 +532,30 @@ export class Simulation {
     }
   }
 
+  /** Player who touched the ball last, if any. */
+  get lastToucher(): number | null {
+    return this.touches[0]?.id ?? null;
+  }
+
+  /**
+   * Team defending the goal the ball is rolling into, if its path (until it would stop,
+   * ignoring walls and players) crosses a goal line; SPECTATORS otherwise.
+   */
+  private goalHeading(): number {
+    const b = this.ball;
+    const v = Math.hypot(b.xspeed, b.yspeed);
+    if (v < 0.5) return SPECTATORS;
+    const reach = b.damping < 1 ? v / (1 - b.damping) : 1e4;
+    const ex = b.x + (b.xspeed / v) * reach;
+    const ey = b.y + (b.yspeed / v) * reach;
+    for (const g of this.stadium.goals) {
+      if (segmentsCross(b.x, b.y, ex, ey, g.p0x, g.p0y, g.p1x, g.p1y)) return g.team;
+    }
+    return SPECTATORS;
+  }
+
   private touch(id: number, kick: boolean): void {
+    if (!this.touchedNow.includes(id)) this.touchedNow.push(id);
     const last = this.touches[0];
     if (last && last.id === id) {
       last.tick = this.tick;

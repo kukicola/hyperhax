@@ -1,10 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { decode, encode, PLAYER_FIELDS, PROTOCOL_VERSION, RED, type ClientMessage, type ServerMessage, type Snapshot } from '@hyperhax/shared';
+import { spawnServer, stopServer } from './spawnServer';
 
 const PORT = 18000 + Math.floor(Math.random() * 1000);
-let server: ChildProcess;
+let server: ChildProcess | null = null;
 
 class Client {
   ws: WebSocket;
@@ -31,15 +35,11 @@ class Client {
 }
 
 beforeAll(async () => {
-  server = spawn('npx', ['tsx', 'packages/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), STATIC_DIR: '/nonexistent' }, stdio: 'pipe' });
-  await new Promise<void>((resolve, reject) => {
-    server.stdout!.on('data', (d) => String(d).includes('listening') && resolve());
-    server.on('exit', () => reject(new Error('server exited')));
-  });
+  server = await spawnServer({ PORT: String(PORT), DATA_DIR: mkdtempSync(join(tmpdir(), 'hyperhax-data-')) });
 }, 20000);
 
-afterAll(() => {
-  server?.kill();
+afterAll(async () => {
+  await stopServer(server);
 });
 
 describe('server', () => {

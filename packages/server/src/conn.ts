@@ -1,5 +1,5 @@
 import type { WebSocket } from 'ws';
-import { encode, type ServerMessage } from '@hyperhax/shared';
+import { encode, type ProfileSummary, type ServerMessage } from '@hyperhax/shared';
 import type { Room } from './room';
 
 export interface QueuedInput {
@@ -15,6 +15,9 @@ export class Conn {
   name = 'Player';
   avatar = '';
   hello = false;
+  /** Secret identity token sent by the browser. */
+  token = '';
+  profile: ProfileSummary | null = null;
   room: Room | null = null;
   /** Inputs received but not yet applied by the simulation. */
   inputs: QueuedInput[] = [];

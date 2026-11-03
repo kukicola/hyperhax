@@ -61,3 +61,6 @@ export const INPUT_ANALOG = 64;
 export const INPUT_MASK = 0xffffff;
 /** Distance beyond touching from which a player can kick (original game). */
 export const KICK_MARGIN = 4;
+
+/** Ball speed (units per tick) to the km/h shown to players. */
+export const SPEED_TO_KMH = 10;

@@ -4,6 +4,7 @@ import { useStore } from '../store';
 import { Banner } from './Banner';
 import { Chat } from './Chat';
 import { GameView } from './GameView';
+import { MatchSummary } from './MatchSummary';
 import { Meters } from './Meters';
 import { RoomPanel } from './RoomPanel';
 import { Scoreboard } from './Scoreboard';
@@ -52,6 +53,7 @@ export function RoomScreen() {
       <Stats />
       <Toolbar showMenu={playing && !showPanel} />
       {showPanel && <RoomPanel />}
+      <MatchSummary />
       <Chat dim={playing && !showPanel} />
     </div>
   );

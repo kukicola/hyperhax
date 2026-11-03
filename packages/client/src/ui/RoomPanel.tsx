@@ -1,6 +1,6 @@
 import { BLUE, BUILTIN_MAPS, RED, SPECTATORS, type GameSettings, type PlayerInfo, type TeamId } from '@hyperhax/shared';
 import clsx from 'clsx';
-import { ArrowLeftRight, ChevronDown, Crown, LogOut, Pause, Play, Shuffle, Square, Upload, UserX, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Scale, Crown, LogOut, Pause, Play, Shuffle, Square, Upload, UserX, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { send } from '../client';
 import { useStore } from '../store';
@@ -37,6 +37,7 @@ function PlayerChip({ p, isAdmin, me }: { p: PlayerInfo; isAdmin: boolean; me: n
       >
         <AvatarBadge avatar={p.avatar} name={p.name} team={p.team} size={28} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
+        {p.rating > 0 && <span className="shrink-0 font-display text-[11px] font-bold text-accent/70" title="Rating">{p.rating}</span>}
         {p.admin && <Crown size={14} className="shrink-0 text-amber-300" />}
         <span className={clsx('shrink-0 font-display text-[11px] tabular-nums', p.ping < 80 ? 'text-emerald-300/70' : p.ping < 160 ? 'text-amber-300/70' : 'text-red-300/80')}>
           {p.ping}ms
@@ -191,6 +192,9 @@ export function RoomPanel() {
               </button>
               <button className="btn btn-ghost !py-3" disabled={room.playing} onClick={() => send({ t: 'randomize' })}>
                 <Shuffle size={16} /> Random teams
+              </button>
+              <button className="btn btn-ghost !py-3" disabled={room.playing} onClick={() => send({ t: 'balanceTeams' })} title="Split players into even teams by rating">
+                <Scale size={16} /> Balance teams
               </button>
               <label className="block">
                 <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Score limit</span>
