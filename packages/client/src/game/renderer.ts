@@ -1,7 +1,7 @@
 import { KICK_MARGIN, PAUSED, type SimPlayer, type Stadium } from '@hyperhax/shared';
 import gsap from 'gsap';
 import { ShockwaveFilter } from 'pixi-filters';
-import { Application, ColorMatrixFilter, Container, Graphics, RenderTexture, Sprite, Text, Texture, type Filter } from 'pixi.js';
+import { Application, ColorMatrixFilter, Container, Graphics, RenderTexture, Sprite, Texture, type Filter } from 'pixi.js';
 import { BLUE_GLOW, discLook, drawPitchLines, pitchTexture, postTeam, RED_GLOW } from './pitch';
 import type { GameSession, Vec } from './session';
 
@@ -19,7 +19,8 @@ interface PlayerView {
   shade: Sprite;
   halo: Sprite;
   ring: Graphics;
-  avatar: Text;
+  avatar: Sprite;
+  avatarKey: string;
   bodyKey: string;
   ringDrawn: boolean;
   ghosts: { x: number; y: number; age: number }[];
@@ -47,7 +48,12 @@ interface Ring {
   width: number;
 }
 
-const FONT = '"Chakra Petch", "Inter Variable", system-ui, sans-serif';
+/**
+ * Color emoji fonts come right after the display font, so an emoji avatar never falls back to a
+ * plain text font that only has a black-and-white outline of it.
+ */
+const AVATAR_FONT = '"Chakra Petch", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Inter Variable", system-ui, sans-serif';
+
 
 function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): Texture {
   const canvas = document.createElement('canvas');
@@ -111,6 +117,9 @@ export class Renderer {
   private shockwave: ShockwaveFilter | null = null;
   private gray = new ColorMatrixFilter();
   private textResolution = 2;
+  private avatarCache = new Map<string, Texture>();
+  private fontsPending = false;
+  private fontsVersion = 0;
   private filterKey = '';
   private underDrawn = false;
   private fxDrawn = false;
@@ -292,6 +301,59 @@ export class Renderer {
     drawPitchLines(this.lines, s);
   }
 
+  /**
+   * Avatar label drawn into its own texture with the visible glyphs (not the font's line box)
+   * centred, so digits, letters and emoji all sit in the middle of the disc.
+   */
+  private avatarTexture(label: string, fontSize: number): Texture {
+    const key = `${label}|${fontSize}|${this.textResolution}`;
+    const cached = this.avatarCache.get(key);
+    if (cached) return cached;
+    const res = this.textResolution;
+    const font = `700 ${fontSize * res}px ${AVATAR_FONT}`;
+    if (!this.fontsPending && !document.fonts.check(font)) {
+      // Draw now with the fallback font, and again once the real one has loaded.
+      this.fontsPending = true;
+      document.fonts.load(font).finally(() => {
+        this.fontsPending = false;
+        this.fontsVersion++;
+        this.clearAvatarCache();
+      });
+    }
+    const canvas = document.createElement('canvas');
+    const c = canvas.getContext('2d')!;
+    c.font = font;
+    const m = c.measureText(label);
+    const stroke = 2 * res;
+    const w = Math.ceil(Math.max(m.actualBoundingBoxLeft + m.actualBoundingBoxRight, 1) + stroke * 2 + 4);
+    const h = Math.ceil(Math.max(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, 1) + stroke * 2 + 4);
+    // Even sizes keep the centre on a pixel boundary.
+    canvas.width = w + (w % 2);
+    canvas.height = h + (h % 2);
+    c.font = font;
+    c.textAlign = 'left';
+    c.textBaseline = 'alphabetic';
+    const x = canvas.width / 2 - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2;
+    const y = canvas.height / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    c.lineJoin = 'round';
+    c.lineWidth = stroke;
+    c.strokeStyle = 'rgba(0,0,0,0.35)';
+    c.strokeText(label, x, y);
+    c.fillStyle = '#ffffff';
+    c.fillText(label, x, y);
+    const tex = Texture.from(canvas);
+    this.avatarCache.set(key, tex);
+    return tex;
+  }
+
+  private clearAvatarCache(): void {
+    const old = [...this.avatarCache.values()];
+    this.avatarCache.clear();
+    for (const v of this.players.values()) v.avatarKey = '';
+    // Destroy after the sprites have switched to new textures.
+    requestAnimationFrame(() => old.forEach((t) => t.destroy(true)));
+  }
+
   private playerView(id: number): PlayerView {
     let v = this.players.get(id);
     if (v) return v;
@@ -303,15 +365,11 @@ export class Renderer {
     const shade = new Sprite(this.shadeTex);
     shade.anchor.set(0.5);
     const ring = new Graphics();
-    const avatar = new Text({
-      text: '',
-      style: { fontFamily: FONT, fontSize: 15, fontWeight: '700', fill: 0xffffff, stroke: { color: 0x000000, width: 2, alpha: 0.35 } },
-      resolution: this.textResolution,
-    });
+    const avatar = new Sprite(Texture.EMPTY);
     avatar.anchor.set(0.5);
     root.addChild(halo, body, shade, avatar, ring);
     this.playerLayer.addChild(root);
-    v = { root, body, shade, halo, ring, avatar, bodyKey: '', ringDrawn: false, ghosts: [] };
+    v = { root, body, shade, halo, ring, avatar, avatarKey: '', bodyKey: '', ringDrawn: false, ghosts: [] };
     this.players.set(id, v);
     return v;
   }
@@ -341,10 +399,9 @@ export class Renderer {
       this.scale = scale;
       const res = Math.min(4, Math.max(1, scale * this.app.renderer.resolution));
       if (Math.abs(res - this.textResolution) > 0.25) {
+        // Avatars are re-drawn at the new density on the next frame (their key includes it).
         this.textResolution = res;
-        for (const v of this.players.values()) {
-          v.avatar.resolution = res;
-        }
+        this.clearAvatarCache();
       }
     }
     const viewW = W / scale;
@@ -486,10 +543,12 @@ export class Renderer {
       v.halo.tint = color;
     }
     const label = m?.avatar || (m?.name ?? '').slice(0, 1).toUpperCase();
-    if (v.avatar.text !== label) {
-      v.avatar.text = label;
-      // Changing the style re-renders the text texture, so only do it when the label changes.
-      v.avatar.style.fontSize = Math.round(r * (Array.from(label).length > 1 ? 0.95 : 1.05));
+    const fontSize = Math.round(r * (Array.from(label).length > 1 ? 0.95 : 1.05));
+    const avatarKey = `${label}|${fontSize}|${this.textResolution}|${this.fontsVersion}`;
+    if (v.avatarKey !== avatarKey) {
+      v.avatarKey = avatarKey;
+      v.avatar.texture = this.avatarTexture(label, fontSize);
+      v.avatar.scale.set(1 / this.textResolution);
     }
 
     // Glow: brighter while charging, always on for the local player.
