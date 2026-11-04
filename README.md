@@ -36,6 +36,9 @@ Other scripts: `npm test` (vitest), `npm run typecheck`.
 - **Dash**: adds a burst of speed in the direction you're holding (or the direction you're already moving), with a 3s cooldown.
 - The room admin can tune all of this (charge time, tap/full power, grace window, dash cooldown and strength) under
   *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
+- **Tick rate** (room setting): 60 Hz is the original, bit-identical HaxBall physics. 120 Hz converts every
+  per-step constant (velocities, accelerations, damping, durations) so the game plays at the same speed
+  (within ~1%) while input is applied twice as often.
 - Stadiums: **Futsal x3** (default) and **Futsal x2**, a smaller 2v2 version of it, are built in; admins can load any HaxBall `.hbs` file. Every stadium is drawn with the HyperHax court style (lit court, glowing lines, team-tinted halves and nets) while the geometry stays exactly as defined.
 
 ## Profiles, stats and rejoin

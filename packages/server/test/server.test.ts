@@ -103,6 +103,20 @@ describe('server', () => {
     a.send({ t: 'swapTeams' });
     const swapped = await b.wait('room', (m) => m.room.players.some((p) => p.id === idA && p.team === 2));
     expect(swapped.room.players.find((p) => p.id === idA)!.team).toBe(2);
+
+    // A 120 Hz room steps (and sends snapshots) twice as often.
+    a.send({ t: 'settings', settings: { tickRate: 120 } });
+    await b.wait('room', (m) => m.room.settings.tickRate === 120);
+    a.send({ t: 'start' });
+    expect((await b.wait('gameStart')).settings.tickRate).toBe(120);
+    await b.wait('s');
+    b.msgs = [];
+    await new Promise((r) => setTimeout(r, 1000));
+    const perSecond = b.msgs.filter((m) => m.t === 's').length;
+    expect(perSecond).toBeGreaterThan(100);
+    expect(perSecond).toBeLessThan(130);
+    a.send({ t: 'stop' });
+    await b.wait('gameStop');
     a.ws.close();
     b.ws.close();
   }, 15000);

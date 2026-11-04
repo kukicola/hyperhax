@@ -2,7 +2,6 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TICK_MS } from '@hyperhax/shared';
 import { WebSocketServer } from 'ws';
 import { Lobby } from './lobby';
 import { ProfileStore } from './store';
@@ -60,18 +59,10 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 512 * 1024 });
 wss.on('connection', (ws) => lobby.connect(ws));
 
-// Fixed 60 Hz simulation loop, catching up if the event loop was busy.
-let next = performance.now();
+// Each room steps at its own tick rate (60 or 120 Hz); this loop just checks often enough.
 setInterval(() => {
   const now = performance.now();
-  if (now - next > 250) next = now;
-  let ticks = 0;
-  while (now >= next && ticks < 8) {
-    next += TICK_MS;
-    ticks++;
-    const last = now < next;
-    for (const room of lobby.rooms.values()) room.tick(last);
-  }
+  for (const room of lobby.rooms.values()) room.advance(now);
   lobby.flushRooms();
 }, 2);
 

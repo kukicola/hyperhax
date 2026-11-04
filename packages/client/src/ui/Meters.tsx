@@ -25,14 +25,14 @@ export function Meters() {
       if (!root.current) return;
       set('show', p ? '1' : '0', (v) => (root.current!.style.opacity = v));
       if (!p || !sim) return;
-      const t = p.charging ? Math.min(1, p.charge / Math.max(1, sim.settings.chargeTicks)) : 0;
+      const t = p.charging ? Math.min(1, p.charge / Math.max(1, sim.rules.chargeTicks)) : 0;
       set('charge', `scaleX(${t.toFixed(3)})`, (v) => (charge.current!.style.transform = v));
       set('glow', t >= 1 ? 'brightness(1.4)' : '', (v) => (charge.current!.style.filter = v));
-      const total = sim.settings.dashCooldownTicks;
+      const total = sim.rules.dashCooldownTicks;
       const d = total > 0 ? 1 - p.dashCd / total : 1;
       set('dash', `scaleX(${d.toFixed(3)})`, (v) => (dash.current!.style.transform = v));
       set('dashOpacity', d >= 1 ? '1' : '0.55', (v) => (dash.current!.style.opacity = v));
-      set('label', d >= 1 ? 'DASH READY' : `DASH ${(p.dashCd / 60).toFixed(1)}s`, (v) => (dashLabel.current!.textContent = v));
+      set('label', d >= 1 ? 'DASH READY' : `DASH ${(p.dashCd / sim.tickRate).toFixed(1)}s`, (v) => (dashLabel.current!.textContent = v));
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);

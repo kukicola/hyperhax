@@ -8,7 +8,6 @@ import {
   PF_KICK_T,
   PLAYER_FIELDS,
   Simulation,
-  TICK_MS,
   type ClientMessage,
   type GameSettings,
   type SimEvent,
@@ -28,9 +27,9 @@ export interface SessionEvents {
   hud(s: Snapshot, overtime: boolean): void;
 }
 
-/** Ticks of unacknowledged input after which we stop predicting (server is not responding). */
+/** 60 Hz ticks of unacknowledged input after which we stop predicting (server is not responding). */
 const MAX_PENDING = 90;
-/** Wanted number of inputs waiting in the server queue: absorbs network jitter. */
+/** Wanted input buffered on the server, in 60 Hz ticks (25 ms): absorbs network jitter. */
 const TARGET_QUEUE = 1.5;
 /** Corrections larger than this (world units) are applied instantly instead of smoothed. */
 const SNAP_DISTANCE = 60;
@@ -51,7 +50,7 @@ export class GameSession {
   private seq = 0;
   private latest: { snap: Snapshot; ack: number } | null = null;
   private synced = false;
-  private queueAvg = TARGET_QUEUE;
+  private queueAvg = 0;
   private acc = 0;
   private lastTime = 0;
   private lastPhase = -1;
@@ -78,6 +77,7 @@ export class GameSession {
   startGame(settings: GameSettings): void {
     if (!this.stadium) return;
     this.sim = new Simulation(this.stadium, settings);
+    this.queueAvg = TARGET_QUEUE / this.sim.k;
     this.pending = [];
     this.latest = null;
     this.synced = false;
@@ -125,13 +125,14 @@ export class GameSession {
       const kickTick = snap.tick - a[o + PF_KICK_T];
       const dashTick = snap.tick - a[o + PF_DASH_T];
       const known = this.remoteKicks.get(id);
-      if (known !== undefined && kickTick > known && a[o + PF_KICK_T] < 20 && id !== this.myId) {
+      const recent = 20 / (this.sim?.k ?? 1);
+      if (known !== undefined && kickTick > known && a[o + PF_KICK_T] < recent && id !== this.myId) {
         const ball = this.sim?.ball;
         if (ball) this.on.kick(id, ball.x, ball.y, a[o + PF_ARMED_POWER], false);
       }
       this.remoteKicks.set(id, kickTick);
       const knownDash = this.remoteDashes.get(id);
-      if (knownDash !== undefined && dashTick > knownDash && a[o + PF_DASH_T] < 20 && id !== this.myId) this.on.dash(id, false);
+      if (knownDash !== undefined && dashTick > knownDash && a[o + PF_DASH_T] < recent && id !== this.myId) this.on.dash(id, false);
       this.remoteDashes.set(id, dashTick);
     }
   }
@@ -141,20 +142,23 @@ export class GameSession {
     if (!this.lastTime) this.lastTime = now;
     let dt = now - this.lastTime;
     this.lastTime = now;
-    if (dt > 250) dt = TICK_MS; // tab was in the background
     if (!this.sim) return;
+    const tickMs = 1000 / this.sim.tickRate;
+    const k = this.sim.k;
+    if (dt > 250) dt = tickMs; // tab was in the background
 
     // Time dilation: run slightly faster or slower to keep the server's input queue short but never empty.
-    const rate = this.inMatch ? 1 + Math.max(-0.04, Math.min(0.04, (TARGET_QUEUE - this.queueAvg) * 0.02)) : 1;
+    const target = TARGET_QUEUE / k;
+    const rate = this.inMatch ? 1 + Math.max(-0.04, Math.min(0.04, (target - this.queueAvg) * 0.02 * k)) : 1;
     this.acc += dt * rate;
     let steps = 0;
-    while (this.acc >= TICK_MS && steps < 6) {
-      this.acc -= TICK_MS;
+    while (this.acc >= tickMs && steps < 6 / k) {
+      this.acc -= tickMs;
       this.fixedStep(bits);
       steps++;
     }
-    if (this.acc > TICK_MS * 3) this.acc = 0;
-    this.alpha = this.acc / TICK_MS;
+    if (this.acc > tickMs * 3) this.acc = 0;
+    this.alpha = this.acc / tickMs;
   }
 
   private fixedStep(bits: number): void {
@@ -163,14 +167,16 @@ export class GameSession {
     if (!this.synced) return;
 
     for (const [k, o] of this.offsets) {
-      o.x *= 0.82;
-      o.y *= 0.82;
+      // Same decay per second at any tick rate.
+      const decay = 0.82 ** sim.k;
+      o.x *= decay;
+      o.y *= decay;
       if (Math.abs(o.x) < 0.01 && Math.abs(o.y) < 0.01) this.offsets.delete(k);
     }
     this.capturePrev();
 
     if (this.inMatch) {
-      if (this.pending.length >= MAX_PENDING) return;
+      if (this.pending.length >= MAX_PENDING / sim.k) return;
       this.seq++;
       this.pending.push({ s: this.seq, b: bits });
       this.send({ t: 'i', s: this.seq, b: bits });

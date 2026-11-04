@@ -299,6 +299,74 @@ describe('match stat events', () => {
   });
 });
 
+describe('120 Hz tick rate', () => {
+  const at = (tickRate: number) => {
+    const sim = new Simulation(futsal, { ...DEFAULT_SETTINGS, tickRate });
+    sim.addPlayer(1, RED);
+    sim.resetPositions();
+    sim.phase = PHASE_PLAYING;
+    return sim;
+  };
+  /** Runs `seconds` of game time, calling `input` every step. */
+  const run = (sim: Simulation, seconds: number, input: (t: number) => number) => {
+    const steps = Math.round(seconds * sim.tickRate);
+    for (let i = 0; i < steps; i++) {
+      sim.setInput(1, input(i / sim.tickRate));
+      sim.step();
+    }
+  };
+
+  it('keeps 60 Hz exactly as the original', () => {
+    const sim = at(60);
+    expect(sim.k).toBe(1);
+    expect(sim.stadium).toBe(futsal);
+    expect(sim.rules).toBe(sim.settings);
+  });
+
+  it('moves players the same distance per second', () => {
+    const dist = (rate: number) => {
+      const sim = at(rate);
+      const p = sim.getPlayer(1)!;
+      p.disc.y = 150;
+      const x0 = p.disc.x;
+      run(sim, 1.5, () => INPUT_RIGHT);
+      return p.disc.x - x0;
+    };
+    expect(dist(120) / dist(60)).toBeCloseTo(1, 1);
+  });
+
+  it('shoots the ball as far and reports the same speed', () => {
+    const shot = (rate: number) => {
+      const sim = at(rate);
+      sim.ball.x = -200;
+      placeAtBall(sim);
+      const events: SimEvent[] = [];
+      for (let i = 0; i < 2 * sim.rules.chargeTicks; i++) {
+        sim.setInput(1, INPUT_KICK);
+        sim.step();
+        placeAtBall(sim);
+      }
+      const x0 = sim.ball.x;
+      sim.setInput(1, 0);
+      sim.step(events);
+      run(sim, 0.75, () => 0);
+      const kick = events.find((e) => e.type === 'kick') as { speed: number };
+      return { dist: sim.ball.x - x0, speed: kick.speed };
+    };
+    const a = shot(60);
+    const b = shot(120);
+    expect(b.dist / a.dist).toBeGreaterThan(0.95);
+    expect(b.dist / a.dist).toBeLessThan(1.05);
+    expect(b.speed / a.speed).toBeCloseTo(1, 1);
+  });
+
+  it('keeps durations in seconds', () => {
+    const sim = at(120);
+    expect(sim.rules.dashCooldownTicks / 120).toBeCloseTo(DEFAULT_SETTINGS.dashCooldownTicks / 60);
+    expect(sim.rules.chargeTicks / 120).toBeCloseTo(DEFAULT_SETTINGS.chargeTicks / 60);
+  });
+});
+
 describe('kick-off reset', () => {
   it('makes dash available again', () => {
     const sim = setup();

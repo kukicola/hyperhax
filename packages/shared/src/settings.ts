@@ -15,6 +15,11 @@ export interface GameSettings {
   dashCooldownTicks: number;
   /** Velocity added by a dash. */
   dashImpulse: number;
+  /**
+   * Simulation steps per second: 60 (original) or 120. Everything above is expressed for 60;
+   * at 120 the simulation converts it so the game plays at the same speed.
+   */
+  tickRate: number;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -26,7 +31,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   kickGraceTicks: 6,
   dashCooldownTicks: 180,
   dashImpulse: 2.6,
+  tickRate: 60,
 };
+
+export const TICK_RATES = [60, 120] as const;
 
 type Range = { min: number; max: number; step: number; int?: boolean };
 
@@ -39,6 +47,7 @@ export const SETTINGS_LIMITS: Record<keyof GameSettings, Range> = {
   kickGraceTicks: { min: 0, max: 30, step: 1, int: true },
   dashCooldownTicks: { min: 0, max: 1200, step: 10, int: true },
   dashImpulse: { min: 0, max: 8, step: 0.1 },
+  tickRate: { min: 60, max: 120, step: 60, int: true },
 };
 
 /** Clamps untrusted settings into the allowed ranges. */
@@ -51,6 +60,7 @@ export function sanitizeSettings(base: GameSettings, patch: Partial<Record<keyof
     const clamped = Math.min(r.max, Math.max(r.min, v));
     out[key] = r.int ? Math.round(clamped) : clamped;
   }
+  out.tickRate = out.tickRate >= 90 ? 120 : 60;
   return out;
 }
 

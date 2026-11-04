@@ -5,4 +5,5 @@ export * from './protocol';
 export * from './settings';
 export * from './sim';
 export * from './stadium';
+export * from './tickrate';
 export * from './maps';

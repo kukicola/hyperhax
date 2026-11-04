@@ -26,7 +26,7 @@ import type { Conn } from './conn';
 import { MatchStats } from './stats';
 import type { ProfileStore } from './store';
 
-/** Inputs beyond this many queued ticks are collapsed so a lagging client catches up. */
+/** Queued input beyond this many 60 Hz ticks' worth is collapsed so a lagging client catches up. */
 const MAX_QUEUE = 4;
 
 export class Room {
@@ -41,6 +41,8 @@ export class Room {
   stadium: Stadium = parseStadium(this.mapSource);
   sim: Simulation | null = null;
   private stats: MatchStats | null = null;
+  /** When the next simulation step is due (performance.now() ms). */
+  private nextTick = 0;
   private events: SimEvent[] = [];
 
   constructor(
@@ -355,6 +357,22 @@ export class Room {
     this.broadcastState();
   }
 
+  /** Runs the simulation steps that are due at its tick rate, catching up if the server was busy. */
+  advance(now: number): void {
+    const sim = this.sim;
+    if (!sim) {
+      this.nextTick = 0;
+      return;
+    }
+    const stepMs = 1000 / sim.tickRate;
+    if (!this.nextTick || now - this.nextTick > 250) this.nextTick = now;
+    for (let n = 0; now >= this.nextTick && n < 8 && this.sim; n++) {
+      this.nextTick += stepMs;
+      // Only the newest state of a catch-up burst is worth sending.
+      this.tick(now < this.nextTick);
+    }
+  }
+
   /** Runs one simulation tick and sends a snapshot to everyone. */
   tick(sendSnapshot: boolean): void {
     const sim = this.sim;
@@ -368,7 +386,7 @@ export class Room {
       }
       let next = q.shift();
       // Collapse a backlog, keeping dash presses that would otherwise be lost.
-      while (next && q.length > MAX_QUEUE) {
+      while (next && q.length > Math.round(MAX_QUEUE / sim.k)) {
         const after = q.shift()!;
         if (next.b & INPUT_DASH) after.b |= INPUT_DASH;
         next = after;

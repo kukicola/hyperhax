@@ -17,11 +17,11 @@ import {
   SPECTATORS,
   TEAM_CGROUP,
   TEAM_SIDE,
-  TICK_RATE,
   type Phase,
   type PlayingTeam,
 } from './constants';
 import { inputAxes } from './input';
+import { scaleRules, scaleStadium, tickScale } from './tickrate';
 import { crossesGoalLine, Disc, stepWorld } from './physics';
 import { kickPowerFor, type GameSettings } from './settings';
 import type { Stadium } from './stadium';
@@ -108,8 +108,15 @@ interface Touch {
 }
 
 export class Simulation {
+  /** Stadium with physics converted to the tick rate (geometry unchanged). */
   readonly stadium: Stadium;
-  settings: GameSettings;
+  /** Settings as chosen in the room (durations in 60 Hz ticks). */
+  readonly settings: GameSettings;
+  /** Settings converted to this tick rate; use these with tick counters like charge or dashCd. */
+  readonly rules: GameSettings;
+  readonly tickRate: number;
+  /** Step length relative to 1/60 s. */
+  readonly k: number;
   tick = 0;
   phase: Phase = PHASE_KICKOFF;
   timer = 0;
@@ -133,9 +140,12 @@ export class Simulation {
   private discPool = new Map<number, Disc>();
 
   constructor(stadium: Stadium, settings: GameSettings) {
-    this.stadium = stadium;
+    this.tickRate = settings.tickRate === 120 ? 120 : 60;
+    this.k = tickScale(this.tickRate);
+    this.stadium = scaleStadium(stadium, this.k);
     this.settings = settings;
-    this.mapDiscs = stadium.discs.map((d) => Disc.from(d));
+    this.rules = scaleRules(settings, this.k);
+    this.mapDiscs = this.stadium.discs.map((d) => Disc.from(d));
     this.rebuildDiscList();
   }
 
@@ -242,11 +252,11 @@ export class Simulation {
   /** Advances one tick. Events are pushed to `events` when given. */
   step(events?: SimEvent[]): void {
     if (this.pauseTimer > 0) {
-      if (this.pauseTimer < PAUSED) this.pauseTimer--;
+      if (this.pauseTimer < PAUSED) this.pauseTimer = Math.max(0, this.pauseTimer - this.k);
       return;
     }
     this.tick++;
-    const s = this.settings;
+    const s = this.rules;
     const pp = this.stadium.playerPhysics;
     const discs = this.allDiscs;
     // For saves: the goal the ball is heading into before anyone touches it this tick.
@@ -318,7 +328,7 @@ export class Simulation {
         break;
       }
       case PHASE_PLAYING: {
-        this.time += 1 / TICK_RATE;
+        this.time += 1 / this.tickRate;
         this.playerMask = PLAYER_CMASK;
         for (const p of this.players) p.disc.cMask = this.playerMask;
         let defended = SPECTATORS;
@@ -326,14 +336,14 @@ export class Simulation {
         for (const sc of scoring) {
           defended = this.goalCrossed(sc.d.x, sc.d.y, sc.x, sc.y);
           if (defended !== SPECTATORS) {
-            speed = Math.hypot(sc.d.xspeed, sc.d.yspeed);
+            speed = Math.hypot(sc.d.xspeed, sc.d.yspeed) / this.k;
             break;
           }
         }
         if (defended !== SPECTATORS) {
           const team: PlayingTeam = defended === RED ? BLUE : RED;
           this.phase = PHASE_GOAL;
-          this.timer = GOAL_PAUSE_TICKS;
+          this.timer = Math.round(GOAL_PAUSE_TICKS / this.k);
           this.kickoffTeam = defended as PlayingTeam;
           if (team === RED) this.red++;
           else this.blue++;
@@ -376,7 +386,7 @@ export class Simulation {
 
   private endGame(events?: SimEvent[]): void {
     this.phase = PHASE_END;
-    this.timer = END_PAUSE_TICKS;
+    this.timer = Math.round(END_PAUSE_TICKS / this.k);
     events?.push({ type: 'victory', team: this.red > this.blue ? RED : BLUE });
   }
 
@@ -408,8 +418,9 @@ export class Simulation {
       if (events) {
         const heading = k === this.ball ? this.goalHeading() : SPECTATORS;
         events.push({
-          type: 'kick', id: p.id, power: p.armedPower, charge: p.charge / Math.max(1, this.settings.chargeTicks), x: k.x, y: k.y,
-          onTarget: heading !== SPECTATORS && heading !== p.team, speed: Math.hypot(k.xspeed, k.yspeed),
+          type: 'kick', id: p.id, power: p.armedPower, charge: p.charge / Math.max(1, this.rules.chargeTicks), x: k.x, y: k.y,
+          // Speeds in events are in original (60 Hz) units at any tick rate.
+          onTarget: heading !== SPECTATORS && heading !== p.team, speed: Math.hypot(k.xspeed, k.yspeed) / this.k,
         });
       }
     }
@@ -431,9 +442,9 @@ export class Simulation {
       x = d.xspeed / v;
       y = d.yspeed / v;
     }
-    d.xspeed += x * this.settings.dashImpulse;
-    d.yspeed += y * this.settings.dashImpulse;
-    p.dashCd = this.settings.dashCooldownTicks;
+    d.xspeed += x * this.rules.dashImpulse;
+    d.yspeed += y * this.rules.dashImpulse;
+    p.dashCd = this.rules.dashCooldownTicks;
     p.dashT = 0;
     events?.push({ type: 'dash', id: p.id });
   }
@@ -502,7 +513,7 @@ export class Simulation {
       this.outTicks = 0;
       return;
     }
-    if (++this.outTicks < OUT_OF_PLAY_TICKS) return;
+    if (++this.outTicks < OUT_OF_PLAY_TICKS / this.k) return;
     this.outTicks = 0;
     const bg = this.stadium.bg;
     const b = this.ball;
@@ -578,7 +589,7 @@ export class Simulation {
     if (teamOf(list[0].id) !== team) {
       const attacker = list.findIndex((t) => teamOf(t.id) === team);
       const defenderKicked = list.slice(0, attacker < 0 ? list.length : attacker).some((t) => t.kick);
-      if (attacker < 0 || defenderKicked || this.tick - list[attacker].tick > DEFLECTION_TICKS) {
+      if (attacker < 0 || defenderKicked || this.tick - list[attacker].tick > DEFLECTION_TICKS / this.k) {
         return { scorer: list[0].id, assist: null, ownGoal: true };
       }
       i = attacker;

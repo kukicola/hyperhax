@@ -498,7 +498,7 @@ export class Renderer {
       for (const p of sim.players) {
         seen.add(p.id);
         session.renderPos(p.id, p.disc.x, p.disc.y, pos);
-        this.drawPlayer(p, meta.get(p.id), pos.x, pos.y, p.id === myId, dt, sim.settings.chargeTicks, sim.settings.dashCooldownTicks);
+        this.drawPlayer(p, meta.get(p.id), pos.x, pos.y, p.id === myId, dt, sim.rules.chargeTicks, sim.rules.dashCooldownTicks, sim.k);
         if (p.id === myId) me = { x: pos.x, y: pos.y };
       }
     }
@@ -525,7 +525,7 @@ export class Renderer {
     this.app.render();
   }
 
-  private drawPlayer(p: SimPlayer, m: PlayerMeta | undefined, x: number, y: number, isMe: boolean, dt: number, chargeTicks: number, dashCd: number): void {
+  private drawPlayer(p: SimPlayer, m: PlayerMeta | undefined, x: number, y: number, isMe: boolean, dt: number, chargeTicks: number, dashCd: number, k: number): void {
     const v = this.playerView(p.id);
     const r = p.disc.radius;
     const color = TEAM_COLORS[p.team] ?? 0xffffff;
@@ -589,7 +589,7 @@ export class Renderer {
     }
 
     // Dash afterimages.
-    if (p.dashT < 14 && this.effectsEnabled) v.ghosts.push({ x, y, age: 0 });
+    if (p.dashT * k < 14 && this.effectsEnabled) v.ghosts.push({ x, y, age: 0 });
     for (const gh of v.ghosts) gh.age += dt;
     v.ghosts = v.ghosts.filter((gh) => gh.age < 220).slice(-14);
   }
