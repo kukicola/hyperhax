@@ -23,5 +23,5 @@ COPY --from=build /app/packages/client/dist packages/client/dist
 # Player profiles; mount persistent storage here (owned by uid 1000).
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
-EXPOSE 5000
+# No EXPOSE on purpose: with one, Dokku publishes that port instead of the default 80/443 -> 5000.
 CMD ["node", "packages/server/dist/index.js"]
