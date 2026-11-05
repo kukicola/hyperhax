@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -26,30 +25,8 @@ const MIME: Record<string, string> = {
   '.hbs': 'application/json',
 };
 
-// One-time profile import from the old server; removed again right after the move.
-const IMPORT_KEY_SHA256 = '2749c86808dbede57a04c2095142ce864f308ecf29cbfc13c0497b47fe79bab7';
-
-function importProfiles(req: IncomingMessage, res: ServerResponse): void {
-  const key = String(req.headers['x-import-key'] ?? '');
-  if (createHash('sha256').update(key).digest('hex') !== IMPORT_KEY_SHA256) {
-    res.writeHead(403).end();
-    return;
-  }
-  let body = '';
-  req.on('data', (d) => (body += d));
-  req.on('end', () => {
-    const added = store.importProfiles(JSON.parse(body));
-    store.flush();
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ added }));
-  });
-}
-
 const http = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
-  if (req.method === 'POST' && url.pathname === '/admin/import-profiles') {
-    importProfiles(req, res);
-    return;
-  }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: lobby.rooms.size, players: lobby.conns.size }));

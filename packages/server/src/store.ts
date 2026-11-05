@@ -136,23 +136,6 @@ export class ProfileStore {
     return changes;
   }
 
-  /** Adds profiles from another server, skipping identities already known here. Returns how many were added. */
-  importProfiles(profiles: unknown[]): number {
-    let added = 0;
-    for (const raw of profiles) {
-      const p = raw as StoredProfile;
-      if (typeof p?.id !== 'string' || typeof p.tokenHash !== 'string' || typeof p.rating !== 'number') continue;
-      // A player who arrived first has an empty profile here, which the imported one replaces.
-      const known = this.byToken.get(p.tokenHash);
-      if (known?.games || (this.byId.has(p.id) && !known)) continue;
-      if (known) this.byId.delete(known.id);
-      this.index({ ...emptyCareer(), ...p, rev: (known?.rev ?? 0) + 1 });
-      added++;
-    }
-    this.scheduleSave();
-    return added;
-  }
-
   private summary(p: StoredProfile): ProfileSummary {
     const { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps } = p;
     return { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps };

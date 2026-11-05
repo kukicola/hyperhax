@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -44,35 +44,6 @@ describe('profile store', () => {
     const alice = reloaded.get(a.id)!;
     expect(alice).toMatchObject({ rating: START_RATING + 16, games: 1, wins: 1, goals: 2, assists: 1, mvps: 1 });
     expect(reloaded.leaderboard().map((p) => p.name)).toEqual(['Alice', 'Bob', 'Cleo']);
-  });
-
-  it('imports profiles from another server without touching known ones', () => {
-    const old = new ProfileStore(file());
-    const a = old.login('token-aaaaaaaaaaaa', 'Alice', 'A');
-    old.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map(), mvp: null }, true);
-    const f = file();
-    const oldFile = file();
-    Object.assign(old, { file: oldFile });
-    old.flush();
-    const exported = (JSON.parse(readFileSync(oldFile, 'utf8')) as { profiles: unknown[] }).profiles;
-
-    const s = new ProfileStore(f);
-    expect(s.importProfiles([...exported, { junk: true }])).toBe(1);
-    expect(s.importProfiles(exported)).toBe(0);
-    // The same browser token now finds the imported profile, with its rating.
-    expect(s.login('token-aaaaaaaaaaaa', 'Alice', 'A')).toMatchObject({ id: a.id, games: 1 });
-  });
-
-  it('replaces an empty profile of a player who arrived before the import', () => {
-    const s = new ProfileStore(file());
-    const early = s.login('token-aaaaaaaaaaaa', 'Alice', 'A');
-    const old = new ProfileStore(file());
-    const a = old.login('token-aaaaaaaaaaaa', 'Alice', 'A');
-    old.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map(), mvp: null }, true);
-    const exported = [{ ...old.get(a.id), tokenHash: (old as unknown as { byId: Map<string, { tokenHash: string }> }).byId.get(a.id)!.tokenHash }];
-    expect(s.importProfiles(exported)).toBe(1);
-    expect(s.login('token-aaaaaaaaaaaa', 'Alice', 'A')).toMatchObject({ id: a.id, games: 1 });
-    expect(s.get(early.id)).toBeUndefined();
   });
 
   it('a retiring server cannot overwrite newer data (two servers on one file during a deploy)', () => {
