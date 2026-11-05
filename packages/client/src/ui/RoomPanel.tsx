@@ -149,7 +149,7 @@ export function RoomPanel() {
             <h2 className="truncate font-display text-2xl font-bold">{room.name}</h2>
             <p className="text-xs text-white/45">
               {room.mapName} · {room.players.length}/{room.maxPlayers} players · {s.scoreLimit ? `first to ${s.scoreLimit}` : 'no score limit'} ·{' '}
-              {s.timeLimit ? `${s.timeLimit} min` : 'no time limit'} · {room.ranked ? 'ranked' : 'unranked'} · {s.tickRate} Hz
+              {s.timeLimit ? `${s.timeLimit} min` : 'no time limit'} · {room.ranked ? 'ranked' : 'unranked'}
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -210,19 +210,6 @@ export function RoomPanel() {
                   {Array.from({ length: 15 }, (_, i) => (
                     <option key={i} value={i}>{i === 0 ? '∞' : `${i} min`}</option>
                   ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Tick rate</span>
-                <select
-                  className="field !py-2"
-                  disabled={room.playing}
-                  value={s.tickRate}
-                  title="120 Hz: same game speed, quicker response to input"
-                  onChange={(e) => send({ t: 'settings', settings: { tickRate: Number(e.target.value) } })}
-                >
-                  <option value={60}>60 Hz · original</option>
-                  <option value={120}>120 Hz · responsive</option>
                 </select>
               </label>
               <label className="block min-w-40 flex-1">

@@ -17,6 +17,7 @@ import {
   SPECTATORS,
   TEAM_CGROUP,
   TEAM_SIDE,
+  TICK_RATE,
   type Phase,
   type PlayingTeam,
 } from './constants';
@@ -110,7 +111,7 @@ interface Touch {
 export class Simulation {
   /** Stadium with physics converted to the tick rate (geometry unchanged). */
   readonly stadium: Stadium;
-  /** Settings as chosen in the room (durations in 60 Hz ticks). */
+  /** Settings as chosen in the room (durations in original 60 Hz ticks). */
   readonly settings: GameSettings;
   /** Settings converted to this tick rate; use these with tick counters like charge or dashCd. */
   readonly rules: GameSettings;
@@ -139,9 +140,10 @@ export class Simulation {
   private outTicks = 0;
   private discPool = new Map<number, Disc>();
 
-  constructor(stadium: Stadium, settings: GameSettings) {
-    this.tickRate = settings.tickRate === 120 ? 120 : 60;
-    this.k = tickScale(this.tickRate);
+  /** tickRate is only overridden by tests, to compare with the original 60 Hz physics. */
+  constructor(stadium: Stadium, settings: GameSettings, tickRate: number = TICK_RATE) {
+    this.tickRate = tickRate;
+    this.k = tickScale(tickRate);
     this.stadium = scaleStadium(stadium, this.k);
     this.settings = settings;
     this.rules = scaleRules(settings, this.k);

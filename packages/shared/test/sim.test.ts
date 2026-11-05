@@ -224,7 +224,7 @@ describe('ball safety', () => {
     sim.ball.x = 600;
     sim.ball.y = 160;
     const events: SimEvent[] = [];
-    for (let i = 0; i < 100; i++) sim.step(events);
+    for (let i = 0; i < 1.7 * sim.tickRate; i++) sim.step(events);
     expect(Math.abs(sim.ball.x)).toBeLessThan(550);
     expect(events.some((e) => e.type === 'ballReset')).toBe(true);
   });
@@ -247,15 +247,15 @@ describe('dash', () => {
     sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
     sim.step(events);
     expect(events.filter((e) => e.type === 'dash')).toHaveLength(1);
-    expect(p.disc.xspeed).toBeGreaterThan(DEFAULT_SETTINGS.dashImpulse * 0.9);
-    expect(p.dashCd).toBe(DEFAULT_SETTINGS.dashCooldownTicks);
+    expect(p.disc.xspeed).toBeGreaterThan(sim.rules.dashImpulse * 0.9);
+    expect(p.dashCd).toBe(sim.rules.dashCooldownTicks);
     // Holding or re-pressing during cooldown does nothing.
     sim.setInput(1, INPUT_RIGHT);
     sim.step();
     sim.setInput(1, INPUT_RIGHT | INPUT_DASH);
     sim.step(events);
     expect(events.filter((e) => e.type === 'dash')).toHaveLength(1);
-    for (let i = 0; i < DEFAULT_SETTINGS.dashCooldownTicks; i++) {
+    for (let i = 0; i < sim.rules.dashCooldownTicks; i++) {
       sim.setInput(1, 0);
       sim.step();
     }
@@ -294,14 +294,14 @@ describe('match stat events', () => {
     sim.setInput(1, INPUT_KICK);
     sim.step(events);
     sim.setInput(1, 0);
-    for (let i = 0; i < 60; i++) sim.step(events);
+    for (let i = 0; i < sim.tickRate; i++) sim.step(events);
     expect(events.filter((e) => e.type === 'save')).toEqual([{ type: 'save', id: 2 }]);
   });
 });
 
 describe('120 Hz tick rate', () => {
   const at = (tickRate: number) => {
-    const sim = new Simulation(futsal, { ...DEFAULT_SETTINGS, tickRate });
+    const sim = new Simulation(futsal, { ...DEFAULT_SETTINGS }, tickRate);
     sim.addPlayer(1, RED);
     sim.resetPositions();
     sim.phase = PHASE_PLAYING;
@@ -315,6 +315,10 @@ describe('120 Hz tick rate', () => {
       sim.step();
     }
   };
+
+  it('is the rate the game runs at', () => {
+    expect(new Simulation(futsal, { ...DEFAULT_SETTINGS }).tickRate).toBe(120);
+  });
 
   it('keeps 60 Hz exactly as the original', () => {
     const sim = at(60);

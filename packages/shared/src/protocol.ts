@@ -2,7 +2,7 @@ import { Packr } from 'msgpackr';
 import type { TeamId } from './constants';
 import type { GameSettings } from './settings';
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const MAX_NAME = 20;
 export const MAX_AVATAR = 2;
 export const MAX_CHAT = 140;

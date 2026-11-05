@@ -1,6 +1,8 @@
-/** Simulation rate. Physics constants of the original game assume 60 steps per second. */
-export const TICK_RATE = 60;
-export const TICK_MS = 1000 / TICK_RATE;
+/**
+ * Simulation steps per second. The original game runs at 60; stadium physics and game settings
+ * stay expressed for 60 and are converted by the simulation (see tickrate.ts).
+ */
+export const TICK_RATE = 120;
 
 export const SPECTATORS = 0;
 export const RED = 1;

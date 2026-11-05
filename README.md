@@ -36,9 +36,6 @@ Other scripts: `npm test` (vitest), `npm run typecheck`.
 - **Dash**: adds a burst of speed in the direction you're holding (or the direction you're already moving), with a 3s cooldown.
 - The room admin can tune all of this (charge time, tap/full power, grace window, dash cooldown and strength) under
   *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
-- **Tick rate** (room setting): 60 Hz is the original, bit-identical HaxBall physics. 120 Hz converts every
-  per-step constant (velocities, accelerations, damping, durations) so the game plays at the same speed
-  (within ~1%) while input is applied twice as often.
 - Stadiums: **Futsal x3** (default) and **Futsal x2**, a smaller 2v2 version of it, are built in; admins can load any HaxBall `.hbs` file. Every stadium is drawn with the HyperHax court style (lit court, glowing lines, team-tinted halves and nets) while the geometry stays exactly as defined.
 
 ## Profiles, stats and rejoin
@@ -60,8 +57,12 @@ packages/server   Node + ws: lobby, rooms, authoritative 60 Hz simulation
 packages/client   Vite + React + Tailwind UI, PixiJS renderer, GSAP, canvas-confetti, ZzFX sound
 ```
 
+- **Tick rate**: the game runs at 120 Hz. Stadium physics and settings stay in the original 60 Hz units and are
+  converted per step (`shared/src/tickrate.ts`), so it plays at the original speed (within ~1%) with input applied
+  twice as often.
 - **Physics** (`shared/src/physics.ts`) follows the original game's collision order and formulas. It is checked to be
-  bit-identical to an independent HaxBall reimplementation over 20k steps on the Futsal map.
+  bit-identical to an independent HaxBall reimplementation over 20k steps on the Futsal map when given the
+  original per-step constants.
 - **Netcode**: the server is authoritative and sends a full snapshot every tick. The client predicts its own player
   by replaying unacknowledged inputs on top of the newest snapshot (other players are extrapolated with their last
   input, like the original). Corrections are smoothed out visually, and the client nudges its tick rate so the server's
