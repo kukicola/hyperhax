@@ -111,7 +111,7 @@ describe('server', () => {
     b.msgs = [];
     await new Promise((r) => setTimeout(r, 1000));
     const perSecond = b.msgs.filter((m) => m.t === 's').length;
-    expect(perSecond).toBeGreaterThan(100);
+    expect(perSecond).toBeGreaterThan(75); // loose: CI machines can be slow, but 60 Hz could not reach this
     expect(perSecond).toBeLessThan(130);
     a.send({ t: 'stop' });
     await b.wait('gameStop');

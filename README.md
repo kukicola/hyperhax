@@ -32,7 +32,8 @@ ssh dokku@<server> domains:set hyperhax <domain>
 git remote add dokku dokku@<server>:hyperhax
 ```
 
-Deploy with `git push dokku main`. Players are put back in their room automatically after a deploy, but a running
+After that, every push to `main` deploys automatically once CI passes (`.github/workflows/deploy.yml`), using the
+`DOKKU_SSH_PRIVATE_KEY` and `DOKKU_SSH_HOST_KEY` repository secrets. `git push dokku main` also works by hand. Players are put back in their room automatically after a deploy, but a running
 match is lost. Use HTTPS on the domain if you can; the client connects with `wss://` when the page is on HTTPS.
 
 ## Gameplay
