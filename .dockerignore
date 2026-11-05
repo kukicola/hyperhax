@@ -1,0 +1,5 @@
+.git
+**/node_modules
+**/dist
+packages/server/data
+*.log

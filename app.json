@@ -1,0 +1,13 @@
+{
+  "name": "hyperhax",
+  "healthchecks": {
+    "web": [
+      {
+        "name": "web check",
+        "path": "/health",
+        "port": 5000,
+        "type": "startup"
+      }
+    ]
+  }
+}

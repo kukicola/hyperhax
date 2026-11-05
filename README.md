@@ -19,6 +19,22 @@ PORT=8787 npm start   # open http://<host>:8787
 
 Other scripts: `npm test` (vitest), `npm run typecheck`.
 
+## Deploying with Dokku
+
+The `Dockerfile` builds everything; `app.json` holds the health check. Profiles need persistent storage, owned by
+uid 1000 (the container's user). One-time setup, replacing `<server>` and `<domain>`:
+
+```bash
+ssh dokku@<server> apps:create hyperhax
+ssh root@<server> 'mkdir -p /var/lib/dokku/data/storage/hyperhax && chown 1000:1000 /var/lib/dokku/data/storage/hyperhax'
+ssh dokku@<server> storage:mount hyperhax /var/lib/dokku/data/storage/hyperhax:/app/data
+ssh dokku@<server> domains:set hyperhax <domain>
+git remote add dokku dokku@<server>:hyperhax
+```
+
+Deploy with `git push dokku main`. Players are put back in their room automatically after a deploy, but a running
+match is lost. Use HTTPS on the domain if you can; the client connects with `wss://` when the page is on HTTPS.
+
 ## Gameplay
 
 | Action | Keyboard | Gamepad |
