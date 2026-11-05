@@ -11,6 +11,8 @@ interface StoredProfile extends ProfileSummary {
   tokenHash: string;
   created: number;
   lastSeen: number;
+  /** Goes up with every change; decides which copy wins when two servers share the file. */
+  rev: number;
 }
 
 interface FileShape {
@@ -36,15 +38,20 @@ export class ProfileStore {
   private byId = new Map<string, StoredProfile>();
   private byToken = new Map<string, StoredProfile>();
   private saveTimer: NodeJS.Timeout | null = null;
+  private dirty = false;
 
   constructor(private readonly file: string) {
-    if (existsSync(file)) {
-      try {
-        const data = JSON.parse(readFileSync(file, 'utf8')) as FileShape;
-        for (const p of data.profiles ?? []) this.index({ ...emptyCareer(), ...p });
-      } catch (e) {
-        console.error(`Could not read ${file}, starting with no profiles`, e);
-      }
+    for (const p of this.readFile()) this.index(p);
+  }
+
+  private readFile(): StoredProfile[] {
+    if (!existsSync(this.file)) return [];
+    try {
+      const data = JSON.parse(readFileSync(this.file, 'utf8')) as FileShape;
+      return (data.profiles ?? []).map((p) => ({ ...emptyCareer(), ...p, rev: p.rev ?? 0 }));
+    } catch (e) {
+      console.error(`Could not read ${this.file}`, e);
+      return [];
     }
   }
 
@@ -61,12 +68,13 @@ export class ProfileStore {
       let id: string;
       do id = randomBytes(4).toString('hex');
       while (this.byId.has(id));
-      p = { id, tokenHash, name, avatar, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), ...emptyCareer() };
+      p = { id, tokenHash, name, avatar, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), rev: 0, ...emptyCareer() };
       this.index(p);
     }
     p.name = name;
     p.avatar = avatar;
     p.lastSeen = Date.now();
+    p.rev++;
     this.scheduleSave();
     return this.summary(p);
   }
@@ -98,6 +106,7 @@ export class ProfileStore {
       const p = this.byId.get(id);
       if (!p) continue;
       for (const key of Object.keys(add) as (keyof CareerStats)[]) p[key] += add[key] ?? 0;
+      p.rev++;
     }
     const avg = (team: 1 | 2) => {
       const r = result.teams.filter((t) => t.team === team).map((t) => this.rating(t.profileId));
@@ -108,6 +117,7 @@ export class ProfileStore {
     for (const { profileId, team } of result.teams) {
       const p = this.byId.get(profileId);
       if (!p) continue;
+      p.rev++;
       const before = p.rating;
       if (rated) {
         const own = team === 1 ? red : blue;
@@ -126,20 +136,48 @@ export class ProfileStore {
     return changes;
   }
 
+  /** Adds profiles from another server, skipping identities already known here. Returns how many were added. */
+  importProfiles(profiles: unknown[]): number {
+    let added = 0;
+    for (const raw of profiles) {
+      const p = raw as StoredProfile;
+      if (typeof p?.id !== 'string' || typeof p.tokenHash !== 'string' || typeof p.rating !== 'number') continue;
+      // A player who arrived first has an empty profile here, which the imported one replaces.
+      const known = this.byToken.get(p.tokenHash);
+      if (known?.games || (this.byId.has(p.id) && !known)) continue;
+      if (known) this.byId.delete(known.id);
+      this.index({ ...emptyCareer(), ...p, rev: (known?.rev ?? 0) + 1 });
+      added++;
+    }
+    this.scheduleSave();
+    return added;
+  }
+
   private summary(p: StoredProfile): ProfileSummary {
     const { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps } = p;
     return { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps };
   }
 
   private scheduleSave(): void {
+    this.dirty = true;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => this.flush(), 2000);
   }
 
-  /** Writes to a temp file and renames it, so a crash never leaves a half-written file. */
+  /**
+   * Saves changes, if there are any. During a deploy the old and new container share this
+   * file for a while, so anything newer on disk is kept rather than overwritten. Written to a
+   * temp file and renamed, so a crash never leaves a half-written file.
+   */
   flush(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    if (!this.dirty) return;
+    this.dirty = false;
+    for (const p of this.readFile()) {
+      const mine = this.byToken.get(p.tokenHash);
+      if (!mine || p.rev > mine.rev) this.index(p);
+    }
     const data: FileShape = { version: 1, profiles: [...this.byId.values()] };
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;

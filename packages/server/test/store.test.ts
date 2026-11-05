@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -44,6 +44,61 @@ describe('profile store', () => {
     const alice = reloaded.get(a.id)!;
     expect(alice).toMatchObject({ rating: START_RATING + 16, games: 1, wins: 1, goals: 2, assists: 1, mvps: 1 });
     expect(reloaded.leaderboard().map((p) => p.name)).toEqual(['Alice', 'Bob', 'Cleo']);
+  });
+
+  it('imports profiles from another server without touching known ones', () => {
+    const old = new ProfileStore(file());
+    const a = old.login('token-aaaaaaaaaaaa', 'Alice', 'A');
+    old.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map(), mvp: null }, true);
+    const f = file();
+    const oldFile = file();
+    Object.assign(old, { file: oldFile });
+    old.flush();
+    const exported = (JSON.parse(readFileSync(oldFile, 'utf8')) as { profiles: unknown[] }).profiles;
+
+    const s = new ProfileStore(f);
+    expect(s.importProfiles([...exported, { junk: true }])).toBe(1);
+    expect(s.importProfiles(exported)).toBe(0);
+    // The same browser token now finds the imported profile, with its rating.
+    expect(s.login('token-aaaaaaaaaaaa', 'Alice', 'A')).toMatchObject({ id: a.id, games: 1 });
+  });
+
+  it('replaces an empty profile of a player who arrived before the import', () => {
+    const s = new ProfileStore(file());
+    const early = s.login('token-aaaaaaaaaaaa', 'Alice', 'A');
+    const old = new ProfileStore(file());
+    const a = old.login('token-aaaaaaaaaaaa', 'Alice', 'A');
+    old.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map(), mvp: null }, true);
+    const exported = [{ ...old.get(a.id), tokenHash: (old as unknown as { byId: Map<string, { tokenHash: string }> }).byId.get(a.id)!.tokenHash }];
+    expect(s.importProfiles(exported)).toBe(1);
+    expect(s.login('token-aaaaaaaaaaaa', 'Alice', 'A')).toMatchObject({ id: a.id, games: 1 });
+    expect(s.get(early.id)).toBeUndefined();
+  });
+
+  it('a retiring server cannot overwrite newer data (two servers on one file during a deploy)', () => {
+    const f = file();
+    const seed = new ProfileStore(f);
+    const a = seed.login('token-aaaaaaaaaaaa', 'Alice', '');
+    seed.flush();
+
+    const retiring = new ProfileStore(f);
+    const current = new ProfileStore(f);
+    // The new server records a match and saves it.
+    current.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map([[a.id, { goals: 2 }]]), mvp: a.id }, true);
+    const late = current.login('token-bbbbbbbbbbbb', 'Bob', '');
+    current.flush();
+
+    // Without changes of its own, the old server does not touch the file at shutdown...
+    retiring.flush();
+    expect(new ProfileStore(f).get(a.id)).toMatchObject({ games: 1, goals: 2 });
+
+    // ...and with changes, it merges instead of replacing everything.
+    retiring.login('token-cccccccccccc', 'Cleo', '');
+    retiring.flush();
+    const after = new ProfileStore(f);
+    expect(after.get(a.id)).toMatchObject({ games: 1, goals: 2 });
+    expect(after.get(late.id)?.name).toBe('Bob');
+    expect(after.leaderboard().map((p) => p.name)).toEqual(['Alice']);
   });
 
   it('does not change anything for unrated matches', () => {
