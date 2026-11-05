@@ -126,6 +126,20 @@ export class ProfileStore {
     return changes;
   }
 
+  /** Adds profiles from another server, skipping identities already known here. Returns how many were added. */
+  importProfiles(profiles: unknown[]): number {
+    let added = 0;
+    for (const raw of profiles) {
+      const p = raw as StoredProfile;
+      if (typeof p?.id !== 'string' || typeof p.tokenHash !== 'string' || typeof p.rating !== 'number') continue;
+      if (this.byToken.has(p.tokenHash) || this.byId.has(p.id)) continue;
+      this.index({ ...emptyCareer(), ...p });
+      added++;
+    }
+    this.scheduleSave();
+    return added;
+  }
+
   private summary(p: StoredProfile): ProfileSummary {
     const { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps } = p;
     return { id, name, avatar, rating, games, wins, losses, goals, assists, ownGoals, saves, shots, mvps };

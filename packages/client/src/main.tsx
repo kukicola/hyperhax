@@ -1,3 +1,4 @@
+import './transfer';
 import '@fontsource-variable/inter';
 import '@fontsource/chakra-petch/500.css';
 import '@fontsource/chakra-petch/700.css';
