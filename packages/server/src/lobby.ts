@@ -20,6 +20,8 @@ import { Room } from './room';
 import type { ProfileStore } from './store';
 
 const MAX_ROOMS = 50;
+/** A socket that answers no WebSocket ping for this long is gone, even if it never closed. */
+const DEAD_AFTER_MS = 10_000;
 
 const clean = (s: unknown, max: number): string =>
   typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
@@ -52,6 +54,9 @@ export class Lobby {
       } catch (e) {
         console.error('message handling failed', e);
       }
+    });
+    ws.on('pong', () => {
+      c.lastPong = Date.now();
     });
     ws.on('close', () => {
       c.room?.leave(c);
@@ -126,9 +131,16 @@ export class Lobby {
           this.rooms.set(id, r);
         } else if (r.password && r.password !== msg.password) {
           return c.send({ t: 'error', message: 'Could not rejoin: wrong password.' });
-        } else if (r.members.length >= r.maxPlayers) {
-          return c.send({ t: 'error', message: 'Could not rejoin: the room is full.' });
         }
+        // Our previous connection is still seated if the server never saw it drop.
+        const stale = r.members.find((m) => m.token === c.token);
+        if (stale) {
+          room?.leave(c);
+          r.replace(stale, c);
+          stale.send({ t: 'rooms', rooms: this.roomList() });
+          return;
+        }
+        if (r.members.length >= r.maxPlayers) return c.send({ t: 'error', message: 'Could not rejoin: the room is full.' });
         room?.leave(c);
         r.join(c, team);
         return;
@@ -237,7 +249,16 @@ export class Lobby {
   pingAll(): void {
     const ts = Date.now();
     const data = encode({ t: 'ping', ts });
-    for (const c of this.conns) c.sendRaw(data);
+    for (const c of this.conns) {
+      // Lost networks and sleeping laptops send no close. Protocol pings are answered by the
+      // browser itself, so a frozen background tab still counts as alive.
+      if (ts - c.lastPong > DEAD_AFTER_MS) {
+        c.ws.terminate();
+        continue;
+      }
+      c.ws.ping();
+      c.sendRaw(data);
+    }
     for (const r of this.rooms.values()) {
       r.broadcast({ t: 'pings', pings: r.members.map((m) => [m.id, m.ping]) });
     }

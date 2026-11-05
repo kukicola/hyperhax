@@ -124,14 +124,33 @@ export class Room {
     this.members.push(c);
     this.teams.set(c.id, team);
     if (this.sim && team !== SPECTATORS) this.sim.addPlayer(c.id, team);
+    if (this.adminId === 0) this.adminId = c.id;
+    this.enter(c);
+    this.system(`${c.name} joined`, 'join');
+    this.broadcastState();
+  }
+
+  /** Moves a player's seat (team, disc, admin, match stats) from a stale connection to a new one. */
+  replace(old: Conn, c: Conn): void {
+    // All of that is keyed by id, so swapping ids moves it without touching the match.
+    [old.id, c.id] = [c.id, old.id];
+    this.members[this.members.indexOf(old)] = c;
+    old.room = null;
+    // The old socket may be a live tab; closing it would only make that tab reconnect and rejoin.
+    old.send({ t: 'welcome', id: old.id });
+    old.send({ t: 'left', reason: 'you rejoined from another tab' });
+    c.send({ t: 'welcome', id: c.id });
+    this.enter(c);
+    this.system(`${c.name} reconnected`, 'join');
+    this.broadcastState();
+  }
+
+  private enter(c: Conn): void {
     c.room = this;
     c.resetInputs();
-    if (this.adminId === 0) this.adminId = c.id;
     c.send({ t: 'map', id: this.mapId, source: this.mapSource });
     c.send({ t: 'joined', room: this.state() });
     if (this.sim) c.send({ t: 'gameStart', settings: this.settings });
-    this.system(`${c.name} joined`, 'join');
-    this.broadcastState();
   }
 
   leave(c: Conn, reason?: string): void {

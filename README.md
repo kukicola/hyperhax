@@ -64,6 +64,9 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
   MVP and rating changes. Only matches with players on both teams are rated.
 - After a disconnect or page reload, the client rejoins its room and team automatically (for 2 minutes). If
   the server restarted, the room is recreated with the same name and the first player back becomes admin.
+  If the old connection is still in the room, the new one takes over its seat, so a browser never plays twice
+  in a room it rejoins. A second tab of the same browser therefore moves the player there. Connections that
+  stop answering pings are dropped after 10 seconds.
 - Profiles are stored in `packages/server/data/profiles.json` (override with `DATA_DIR`).
 
 ## Architecture

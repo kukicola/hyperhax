@@ -137,4 +137,47 @@ describe('a full match', () => {
     expect(rejoined.room.players.find((p) => p.id === back.id)!.team).toBe(RED);
     back.ws.close();
   }, 40000);
+
+  it('a rejoin takes over the seat of a connection the server still thinks is alive', async () => {
+    await stopServer();
+    await startServer();
+    const old = new Client();
+    const bob = new Client();
+    await old.open('Alice', 'alice-token-0123456789');
+    await bob.open('Bob', 'bob-token-0123456789ab');
+    old.send({ t: 'createRoom', name: 'Duel', password: '', maxPlayers: 2 });
+    const roomId = (await old.wait('joined')).room.id;
+    bob.send({ t: 'joinRoom', id: roomId, password: '' });
+    await bob.wait('joined');
+    old.send({ t: 'setTeam', id: old.id, team: RED });
+    old.send({ t: 'setTeam', id: bob.id, team: BLUE });
+    await old.wait('room', (m) => m.room.players.filter((p) => p.team !== 0).length === 2);
+    old.send({ t: 'start' });
+    await old.wait('gameStart');
+
+    // The old socket is never closed: the server only learns about the move from the rejoin.
+    const back = new Client();
+    await back.open('Alice', 'alice-token-0123456789');
+    back.send({ t: 'rejoin', id: roomId, name: 'Duel', password: '', team: RED });
+    expect((await back.wait('welcome')).id).toBe(old.id);
+    const { room } = await back.wait('joined');
+    expect(room.players.map((p) => p.id).sort()).toEqual([old.id, bob.id].sort());
+    expect(room).toMatchObject({ adminId: old.id, playing: true });
+    expect(room.players.find((p) => p.id === old.id)!.team).toBe(RED);
+    await back.wait('gameStart');
+
+    // The stale connection is out of the room, and closing it changes nothing.
+    const moved = (await old.wait('welcome')).id;
+    expect(moved).not.toBe(old.id);
+    await old.wait('left');
+    old.ws.close();
+    await new Promise((r) => setTimeout(r, 100));
+    back.msgs.length = 0;
+    bob.send({ t: 'chat', text: '/help' });
+    await bob.wait('chat');
+    const snap = await back.wait('s');
+    expect(decode<Snapshot>(snap.s).players.length).toBe(2 * PLAYER_FIELDS);
+    back.ws.close();
+    bob.ws.close();
+  }, 20000);
 });

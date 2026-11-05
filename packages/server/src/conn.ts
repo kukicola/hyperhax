@@ -11,7 +11,8 @@ let nextId = 1;
 
 /** One connected browser tab. */
 export class Conn {
-  readonly id = nextId++;
+  /** The player's id in the room; a rejoin swaps it so the new connection keeps the seat. */
+  id = nextId++;
   name = 'Player';
   avatar = '';
   hello = false;
@@ -26,6 +27,8 @@ export class Conn {
   /** Seq of the last applied input. */
   ack = 0;
   ping = 0;
+  /** When the socket last answered a WebSocket ping. */
+  lastPong = Date.now();
   private chatTimes: number[] = [];
 
   constructor(readonly ws: WebSocket) {}
