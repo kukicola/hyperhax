@@ -32,6 +32,16 @@ ssh dokku@<server> domains:set hyperhax <domain>
 git remote add dokku dokku@<server>:hyperhax
 ```
 
+Google sign-in needs an OAuth client: in the Google Cloud console, create an OAuth client ID of type
+*Web application*, add `https://<domain>` (and `http://localhost:5173` for development) under *Authorized
+JavaScript origins*, then:
+
+```bash
+ssh dokku@<server> config:set hyperhax GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
+```
+
+No client secret is needed. Without `GOOGLE_CLIENT_ID` the sign-in button is hidden and everyone plays as a guest.
+
 After that, every push to `main` deploys automatically once CI passes (`.github/workflows/deploy.yml`), using the
 `DOKKU_SSH_PRIVATE_KEY` and `DOKKU_SSH_HOST_KEY` repository secrets. `git push dokku main` also works by hand. Players are put back in their room automatically after a deploy, but a running
 match is lost. Use HTTPS on the domain if you can; the client connects with `wss://` when the page is on HTTPS.
@@ -57,15 +67,20 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
 
 ## Profiles, stats and rejoin
 
-- Each browser gets a secret identity token (local storage); the server keeps a profile per token with a
-  rating (Elo on team averages, starting at 1000) and career totals. The lobby shows a leaderboard, and
+- Players **sign in with Google** to keep one profile on all their devices. The first sign-in keeps the
+  profile that browser already had, so existing players keep their rating and stats. Signing in on another
+  device switches it to that profile, and a guest profile that device had is merged in (career totals added
+  up, keeping the rating of whichever profile played more games). Signing out ends only that device's session.
+- Without signing in you play as a guest: the profile lives in one browser (a secret session token in local
+  storage). Signed-in browsers use the same token as their session, linked to the account on the server.
+- A profile has a rating (Elo on team averages, starting at 1000) and career totals. The lobby shows a leaderboard, and
   admins can **Balance teams** by rating.
 - Every finished match shows a summary: goals, assists, shots on target, saves, possession, fastest shot,
   MVP and rating changes. Only matches with players on both teams are rated.
 - After a disconnect or page reload, the client rejoins its room and team automatically (for 2 minutes). If
   the server restarted, the room is recreated with the same name and the first player back becomes admin.
-  If the old connection is still in the room, the new one takes over its seat, so a browser never plays twice
-  in a room it rejoins. A second tab of the same browser therefore moves the player there. Connections that
+  If the same profile is already in the room (an old connection, another tab, or another device signed in
+  to the same account), the newcomer takes over its seat, so nobody plays twice in one room. Connections that
   stop answering pings are dropped after 10 seconds.
 - Profiles are stored in `packages/server/data/profiles.json` (override with `DATA_DIR`).
 

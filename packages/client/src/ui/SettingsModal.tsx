@@ -1,8 +1,41 @@
-import { applyPrefs, saveProfile, ZOOM_LEVELS, zoomLabel } from '../client';
+import { applyPrefs, saveProfile, signOut, ZOOM_LEVELS, zoomLabel } from '../client';
 import { useStore } from '../store';
 import { Modal, ProfileForm, Slider, Toggle } from './common';
 import { ControlsList } from './Controls';
 import { GamepadTester } from './GamepadTester';
+import { GoogleButton } from './GoogleButton';
+
+function Account() {
+  const google = useStore((s) => s.googleClientId !== null);
+  const account = useStore((s) => s.account);
+  if (account) {
+    return (
+      <div className="flex items-center gap-3 rounded-2xl border border-white/5 bg-black/20 p-4">
+        <div className="min-w-0 flex-1 text-sm">
+          <div className="text-white/50">Signed in with Google</div>
+          <div className="truncate font-semibold">{account}</div>
+        </div>
+        <button
+          className="btn btn-ghost !py-2 text-sm"
+          onClick={() => {
+            if (confirm('Sign out on this device? Your profile stays with your Google account.')) signOut();
+          }}
+        >
+          Sign out
+        </button>
+      </div>
+    );
+  }
+  if (!google) return null;
+  return (
+    <div className="space-y-3 rounded-2xl border border-white/5 bg-black/20 p-4">
+      <p className="text-sm text-white/60">
+        Playing as a guest: this profile lives only in this browser. Sign in to take your rating and stats to your other devices.
+      </p>
+      <GoogleButton />
+    </div>
+  );
+}
 
 export function SettingsModal() {
   const open = useStore((s) => s.settingsOpen);
@@ -18,7 +51,9 @@ export function SettingsModal() {
     <Modal title="Settings" onClose={close} wide>
       <div className="grid gap-6 md:grid-cols-2">
         <div className="space-y-5">
+          <Account />
           <ProfileForm
+            key={`${prefs.name}|${prefs.avatar}`}
             initialName={prefs.name}
             initialAvatar={prefs.avatar}
             cta="Save profile"

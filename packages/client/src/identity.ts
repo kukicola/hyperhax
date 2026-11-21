@@ -5,7 +5,10 @@ const ROOM_KEY = 'hyperhax.lastRoom';
 /** How long after leaving (disconnect, reload, closed tab) we still rejoin automatically. */
 const REJOIN_WINDOW_MS = 2 * 60 * 1000;
 
-/** Secret per-browser identity; the server keeps the player's profile under it. */
+/**
+ * Secret per-browser session. The server maps it to the player's profile: a guest profile that
+ * lives only in this browser, or the profile of the Google account signed in here.
+ */
 export function identityToken(): string {
   let t = localStorage.getItem(TOKEN_KEY);
   if (!t) {
@@ -14,6 +17,12 @@ export function identityToken(): string {
     localStorage.setItem(TOKEN_KEY, t);
   }
   return t;
+}
+
+/** Forgets the session after signing out; the next one starts as a new guest. */
+export function resetIdentity(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(ROOM_KEY);
 }
 
 export interface LastRoom {

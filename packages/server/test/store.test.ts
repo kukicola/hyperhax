@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -77,5 +78,90 @@ describe('profile store', () => {
     const a = s.login('token-aaaaaaaaaaaa', 'Alice', '');
     s.applyMatch({ winner: 1, teams: [{ profileId: a.id, team: 1 }], stats: new Map([[a.id, { goals: 3 }]]), mvp: a.id }, false);
     expect(s.get(a.id)).toMatchObject({ rating: START_RATING, games: 0, goals: 0, mvps: 0 });
+  });
+
+  describe('Google accounts', () => {
+    const alice = { sub: 'google-alice', email: 'alice@example.com', name: 'Alice G' };
+    const win = (s: ProfileStore, id: string) =>
+      s.applyMatch({ winner: 1, teams: [{ profileId: id, team: 1 }], stats: new Map([[id, { goals: 1 }]]), mvp: null }, true);
+
+    it('the first sign-in keeps the browser profile, other devices then share it', () => {
+      const s = new ProfileStore(file());
+      const laptop = s.login('token-laptop-000000', 'Alice', 'A');
+      win(s, laptop.id);
+      expect(s.account('token-laptop-000000')).toBeNull();
+
+      const linked = s.signInWithGoogle('token-laptop-000000', alice);
+      expect(linked).toMatchObject({ id: laptop.id, name: 'Alice', games: 1 });
+      expect(s.account('token-laptop-000000')).toBe('alice@example.com');
+
+      // A fresh phone signs in before it ever had a profile of its own.
+      const phone = s.signInWithGoogle('token-phone-0000000', alice);
+      expect(phone).toMatchObject({ id: laptop.id, name: 'Alice', avatar: 'A', games: 1 });
+      expect(s.login('token-phone-0000000', 'Alice', 'A').id).toBe(laptop.id);
+    });
+
+    it('merges a guest profile into the account, keeping the rating of the one with more games', () => {
+      const s = new ProfileStore(file());
+      const main = s.login('token-laptop-000000', 'Alice', '');
+      for (let i = 0; i < 3; i++) win(s, main.id);
+      s.signInWithGoogle('token-laptop-000000', alice);
+      const guest = s.login('token-tablet-000000', 'Ali', '');
+      win(s, guest.id);
+
+      const merged = s.signInWithGoogle('token-tablet-000000', alice);
+      expect(merged).toMatchObject({ id: main.id, games: 4, wins: 4, goals: 4, rating: s.get(main.id)!.rating });
+      expect(s.get(guest.id)).toBeUndefined();
+      expect(s.leaderboard().map((p) => p.id)).toEqual([main.id]);
+
+      // Merging the other way round: the guest has more games, so its rating wins.
+      const t = new ProfileStore(file());
+      const fresh = t.login('token-new-00000000', 'Bob', '');
+      t.signInWithGoogle('token-new-00000000', { sub: 'google-bob', email: 'bob@example.com', name: 'Bob' });
+      const veteran = t.login('token-old-00000000', 'Bob', '');
+      win(t, veteran.id);
+      win(t, veteran.id);
+      const rating = t.get(veteran.id)!.rating;
+      expect(t.signInWithGoogle('token-old-00000000', { sub: 'google-bob', email: 'bob@example.com', name: 'Bob' })).toMatchObject({ id: fresh.id, rating, games: 2 });
+    });
+
+    it('a browser switching Google accounts moves to the other profile without merging', () => {
+      const s = new ProfileStore(file());
+      const a = s.signInWithGoogle('token-shared-000000', alice);
+      const b = s.signInWithGoogle('token-shared-000000', { sub: 'google-bob', email: 'bob@example.com', name: 'A very long Google name' });
+      expect(b.id).not.toBe(a.id);
+      expect(b.name).toBe('A very long Google n');
+      expect(s.get(a.id)).toBeDefined();
+      expect(s.signInWithGoogle('token-other-0000000', alice).id).toBe(a.id);
+    });
+
+    it('signing out ends only that browser session', () => {
+      const s = new ProfileStore(file());
+      const a = s.signInWithGoogle('token-laptop-000000', alice);
+      s.signInWithGoogle('token-phone-0000000', alice);
+      s.signOut('token-phone-0000000');
+      expect(s.account('token-phone-0000000')).toBeNull();
+      expect(s.login('token-phone-0000000', 'Guest', '').id).not.toBe(a.id);
+      expect(s.login('token-laptop-000000', 'Alice', '').id).toBe(a.id);
+    });
+
+    it('persists accounts, reads old single-token files and never brings back merged profiles', () => {
+      const f = file();
+      const hash = (t: string) => createHash('sha256').update(t).digest('hex');
+      const old = { id: 'aaaa0001', tokenHash: hash('token-legacy-000000'), name: 'Old', avatar: '', rating: 1100, created: 1, lastSeen: 1, rev: 3, games: 5 };
+      const guest = { ...old, id: 'aaaa0002', tokenHash: hash('token-guest-0000000'), name: 'Guest', rating: 990, games: 1 };
+      writeFileSync(f, JSON.stringify({ version: 1, profiles: [old, guest] }));
+
+      const s = new ProfileStore(f);
+      expect(s.login('token-legacy-000000', 'Old', '').id).toBe('aaaa0001');
+      s.signInWithGoogle('token-legacy-000000', alice);
+      expect(s.signInWithGoogle('token-guest-0000000', alice)).toMatchObject({ id: 'aaaa0001', games: 6, rating: 1100 });
+      s.flush();
+
+      const reloaded = new ProfileStore(f);
+      expect(reloaded.get('aaaa0002')).toBeUndefined();
+      expect(reloaded.account('token-guest-0000000')).toBe('alice@example.com');
+      expect(reloaded.signInWithGoogle('token-another-00000', alice).id).toBe('aaaa0001');
+    });
   });
 });

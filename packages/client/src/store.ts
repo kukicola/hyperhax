@@ -49,6 +49,10 @@ interface State {
   gamepad: string | null;
   /** Our persistent profile (rating, career stats). */
   profile: ProfileSummary | null;
+  /** Set when the server offers Google sign-in. */
+  googleClientId: string | null;
+  /** Email of the Google account this browser is signed in with. */
+  account: string | null;
   leaderboard: ProfileSummary[];
   /** End-of-match statistics, shown until dismissed. */
   matchSummary: MatchSummary | null;
@@ -73,6 +77,8 @@ export const useStore = create<State>((set, get) => ({
   settingsOpen: false,
   gamepad: null,
   profile: null,
+  googleClientId: null,
+  account: null,
   leaderboard: [],
   matchSummary: null,
   setPrefs(p) {

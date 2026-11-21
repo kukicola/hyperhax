@@ -16,8 +16,10 @@ export class Conn {
   name = 'Player';
   avatar = '';
   hello = false;
-  /** Secret identity token sent by the browser. */
+  /** Secret session token sent by the browser. */
   token = '';
+  /** A Google sign-in is being verified. */
+  signingIn = false;
   profile: ProfileSummary | null = null;
   room: Room | null = null;
   /** Inputs received but not yet applied by the simulation. */

@@ -1,14 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { CareerStats, ProfileSummary } from '@hyperhax/shared';
+import { MAX_NAME, type CareerStats, type ProfileSummary } from '@hyperhax/shared';
+import type { GoogleIdentity } from './google';
 
 export const START_RATING = 1000;
 /** How much one match can move a rating. */
 const K_FACTOR = 32;
 
 interface StoredProfile extends ProfileSummary {
-  tokenHash: string;
+  /** Hashes of the session tokens of every browser signed in to this profile. */
+  tokenHashes: string[];
+  /** The Google account the profile belongs to; without one it lives only in one browser. */
+  google?: { sub: string; email: string };
   created: number;
   lastSeen: number;
   /** Goes up with every change; decides which copy wins when two servers share the file. */
@@ -30,6 +34,7 @@ export interface MatchResult {
 }
 
 const emptyCareer = (): CareerStats => ({ games: 0, wins: 0, losses: 0, goals: 0, assists: 0, ownGoals: 0, saves: 0, shots: 0, mvps: 0 });
+const CAREER_KEYS = Object.keys(emptyCareer()) as (keyof CareerStats)[];
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -37,6 +42,9 @@ const hashToken = (token: string) => createHash('sha256').update(token).digest('
 export class ProfileStore {
   private byId = new Map<string, StoredProfile>();
   private byToken = new Map<string, StoredProfile>();
+  private byGoogle = new Map<string, StoredProfile>();
+  /** Profiles merged into another one; never brought back from the file. */
+  private removed = new Set<string>();
   private saveTimer: NodeJS.Timeout | null = null;
   private dirty = false;
 
@@ -48,7 +56,11 @@ export class ProfileStore {
     if (!existsSync(this.file)) return [];
     try {
       const data = JSON.parse(readFileSync(this.file, 'utf8')) as FileShape;
-      return (data.profiles ?? []).map((p) => ({ ...emptyCareer(), ...p, rev: p.rev ?? 0 }));
+      return (data.profiles ?? []).map((p) => {
+        // Before Google sign-in, a profile had exactly one browser token.
+        const { tokenHash, ...rest } = p as StoredProfile & { tokenHash?: string };
+        return { ...emptyCareer(), ...rest, tokenHashes: rest.tokenHashes ?? (tokenHash ? [tokenHash] : []), rev: p.rev ?? 0 };
+      });
     } catch (e) {
       console.error(`Could not read ${this.file}`, e);
       return [];
@@ -56,27 +68,102 @@ export class ProfileStore {
   }
 
   private index(p: StoredProfile): void {
+    const old = this.byId.get(p.id);
+    if (old) this.unindex(old);
     this.byId.set(p.id, p);
-    this.byToken.set(p.tokenHash, p);
+    for (const h of p.tokenHashes) this.byToken.set(h, p);
+    if (p.google) this.byGoogle.set(p.google.sub, p);
+  }
+
+  private unindex(p: StoredProfile): void {
+    this.byId.delete(p.id);
+    for (const h of p.tokenHashes) if (this.byToken.get(h) === p) this.byToken.delete(h);
+    if (p.google && this.byGoogle.get(p.google.sub) === p) this.byGoogle.delete(p.google.sub);
+  }
+
+  private create(fields: Pick<StoredProfile, 'name' | 'avatar' | 'tokenHashes' | 'google'>): StoredProfile {
+    let id: string;
+    do id = randomBytes(4).toString('hex');
+    while (this.byId.has(id) || this.removed.has(id));
+    const p: StoredProfile = { id, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), rev: 0, ...emptyCareer(), ...fields };
+    this.index(p);
+    return p;
   }
 
   /** Profile for a browser token, created on first sight. The name and avatar follow the latest used. */
   login(token: string, name: string, avatar: string): ProfileSummary {
     const tokenHash = hashToken(token);
-    let p = this.byToken.get(tokenHash);
-    if (!p) {
-      let id: string;
-      do id = randomBytes(4).toString('hex');
-      while (this.byId.has(id));
-      p = { id, tokenHash, name, avatar, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), rev: 0, ...emptyCareer() };
-      this.index(p);
-    }
+    const p = this.byToken.get(tokenHash) ?? this.create({ name, avatar, tokenHashes: [tokenHash] });
     p.name = name;
     p.avatar = avatar;
     p.lastSeen = Date.now();
     p.rev++;
     this.scheduleSave();
     return this.summary(p);
+  }
+
+  /**
+   * Signs this browser (its session token) in to the profile of a Google account.
+   * - First sign-in with that account: the browser's own profile becomes the account's, so
+   *   existing players keep their rating and stats.
+   * - The account already has a profile (signed in elsewhere before): the browser switches to
+   *   it, and a profile that only lived in this browser is merged into it.
+   */
+  signInWithGoogle(token: string, who: GoogleIdentity): ProfileSummary {
+    const tokenHash = hashToken(token);
+    const device = this.byToken.get(tokenHash);
+    let account = this.byGoogle.get(who.sub);
+    if (!account && device && !device.google) {
+      account = device;
+      account.google = { sub: who.sub, email: who.email };
+      this.index(account);
+    }
+    account ??= this.create({ name: who.name.slice(0, MAX_NAME) || 'Player', avatar: '', tokenHashes: [], google: { sub: who.sub, email: who.email } });
+    if (device && device !== account) {
+      this.detach(device, tokenHash);
+      if (!device.google) this.absorb(account, device);
+    }
+    if (!account.tokenHashes.includes(tokenHash)) account.tokenHashes.push(tokenHash);
+    this.byToken.set(tokenHash, account);
+    account.google!.email = who.email || account.google!.email;
+    account.lastSeen = Date.now();
+    account.rev++;
+    this.scheduleSave();
+    return this.summary(account);
+  }
+
+  /** Ends this browser's session; the profile stays with the Google account. */
+  signOut(token: string): void {
+    const tokenHash = hashToken(token);
+    const p = this.byToken.get(tokenHash);
+    if (!p) return;
+    this.detach(p, tokenHash);
+    this.scheduleSave();
+  }
+
+  /** Email of the Google account the token's profile belongs to, if any. */
+  account(token: string): string | null {
+    const p = this.byToken.get(hashToken(token));
+    return p?.google ? p.google.email : null;
+  }
+
+  private detach(p: StoredProfile, tokenHash: string): void {
+    p.tokenHashes = p.tokenHashes.filter((h) => h !== tokenHash);
+    if (this.byToken.get(tokenHash) === p) this.byToken.delete(tokenHash);
+    p.rev++;
+  }
+
+  /** Adds a browser-only profile's career to an account's and removes it, keeping the rating of the more experienced one. */
+  private absorb(into: StoredProfile, from: StoredProfile): void {
+    if (from.games > into.games) into.rating = from.rating;
+    for (const k of CAREER_KEYS) into[k] += from[k];
+    for (const h of from.tokenHashes) {
+      into.tokenHashes.push(h);
+      this.byToken.set(h, into);
+    }
+    from.tokenHashes = [];
+    this.unindex(from);
+    this.removed.add(from.id);
   }
 
   get(id: string): ProfileSummary | undefined {
@@ -158,7 +245,8 @@ export class ProfileStore {
     if (!this.dirty) return;
     this.dirty = false;
     for (const p of this.readFile()) {
-      const mine = this.byToken.get(p.tokenHash);
+      if (this.removed.has(p.id)) continue;
+      const mine = this.byId.get(p.id);
       if (!mine || p.rev > mine.rev) this.index(p);
     }
     const data: FileShape = { version: 1, profiles: [...this.byId.values()] };

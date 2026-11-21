@@ -138,7 +138,7 @@ export class Room {
     old.room = null;
     // The old socket may be a live tab; closing it would only make that tab reconnect and rejoin.
     old.send({ t: 'welcome', id: old.id });
-    old.send({ t: 'left', reason: 'you rejoined from another tab' });
+    old.send({ t: 'left', reason: 'you continued in another tab or on another device' });
     c.send({ t: 'welcome', id: c.id });
     this.enter(c);
     this.system(`${c.name} reconnected`, 'join');

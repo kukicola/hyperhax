@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { GoogleVerifier } from './google';
 import { Lobby } from './lobby';
 import { ProfileStore } from './store';
 
@@ -48,7 +49,10 @@ const http = createServer((req, res) => {
 });
 
 const store = new ProfileStore(join(DATA_DIR, 'profiles.json'));
-const lobby = new Lobby(store);
+// Google sign-in is offered when a client id is configured (Google Cloud console, "Web application").
+const google = process.env.GOOGLE_CLIENT_ID ? new GoogleVerifier(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_JWKS_URL) : null;
+if (!google) console.log('GOOGLE_CLIENT_ID is not set: Google sign-in is off, profiles stay in one browser.');
+const lobby = new Lobby(store, google);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

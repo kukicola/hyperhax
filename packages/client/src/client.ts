@@ -4,7 +4,7 @@ import { audio } from './game/audio';
 import { InputManager } from './game/input';
 import { TEAM_COLORS, type Renderer } from './game/renderer';
 import { GameSession } from './game/session';
-import { forgetRoom, identityToken, rememberRoom, roomToRejoin } from './identity';
+import { forgetRoom, identityToken, rememberRoom, resetIdentity, roomToRejoin } from './identity';
 import { Connection } from './net/connection';
 import { useStore, type Hud } from './store';
 
@@ -102,7 +102,7 @@ function celebrate(team: 1 | 2, big: boolean): void {
 function handle(msg: ServerMessage): void {
   switch (msg.t) {
     case 'welcome':
-      set({ myId: msg.id });
+      set({ myId: msg.id, googleClientId: msg.googleClientId ?? null });
       session.myId = msg.id;
       break;
     case 'rooms':
@@ -117,6 +117,17 @@ function handle(msg: ServerMessage): void {
     case 'me':
       set({ profile: msg.profile });
       break;
+    case 'account': {
+      set({ account: msg.email });
+      const profile = get().profile;
+      if (!msg.signedIn || !msg.email || !profile) break;
+      // The account's name and avatar come along to this device.
+      const first = !get().prefs.name;
+      get().setPrefs({ name: profile.name, avatar: profile.avatar });
+      if (first) hello();
+      get().toast(`Signed in as ${msg.email}`, 'success');
+      break;
+    }
     case 'leaderboard':
       set({ leaderboard: msg.entries });
       break;
@@ -240,6 +251,21 @@ export function saveProfile(name: string, avatar: string): void {
   get().setPrefs({ name, avatar });
   if (first) hello();
   else send({ t: 'profile', name, avatar });
+}
+
+/** credential: the ID token handed over by the Google sign-in button. */
+export function signInWithGoogle(credential: string): void {
+  if (!conn.open) return get().toast('Not connected to the server, try again in a moment.', 'error');
+  send({ t: 'googleSignIn', credential, token: identityToken() });
+}
+
+/** Signs this browser out; it starts over as a new guest. */
+export function signOut(): void {
+  send({ t: 'signOut' });
+  resetIdentity();
+  session.stopGame();
+  get().setPrefs({ name: '', avatar: '' });
+  set({ profile: null, account: null, room: null, settingsOpen: false, matchSummary: null, banner: null });
 }
 
 export const ZOOM_LEVELS = [0, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];

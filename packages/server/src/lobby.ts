@@ -16,6 +16,7 @@ import {
 } from '@hyperhax/shared';
 import type { WebSocket } from 'ws';
 import { Conn } from './conn';
+import type { GoogleVerifier } from './google';
 import { Room } from './room';
 import type { ProfileStore } from './store';
 
@@ -30,7 +31,10 @@ const clean = (s: unknown, max: number): string =>
 const cleanAvatar = (s: unknown): string => Array.from(clean(s, 16)).slice(0, MAX_AVATAR).join('');
 
 export class Lobby {
-  constructor(private readonly store: ProfileStore) {}
+  constructor(
+    private readonly store: ProfileStore,
+    private readonly google: GoogleVerifier | null = null,
+  ) {}
 
   readonly rooms = new Map<string, Room>();
   readonly conns = new Set<Conn>();
@@ -39,7 +43,7 @@ export class Lobby {
   connect(ws: WebSocket): void {
     const c = new Conn(ws);
     this.conns.add(c);
-    c.send({ t: 'welcome', id: c.id });
+    c.send({ t: 'welcome', id: c.id, googleClientId: this.google?.clientId });
     ws.on('message', (data, isBinary) => {
       if (!isBinary) return;
       let msg: ClientMessage;
@@ -93,14 +97,28 @@ export class Lobby {
       }
       c.profile = this.store.login(c.token, c.name, c.avatar);
       c.send({ t: 'me', profile: c.profile });
-      if (msg.t === 'hello') c.send({ t: 'rooms', rooms: this.roomList() });
-      else c.room?.broadcastState();
+      if (msg.t === 'hello') {
+        c.send({ t: 'account', email: this.store.account(c.token) });
+        c.send({ t: 'rooms', rooms: this.roomList() });
+      } else c.room?.broadcastState();
+      return;
+    }
+    if (msg.t === 'googleSignIn') {
+      void this.googleSignIn(c, msg.credential, msg.token);
       return;
     }
     if (!c.hello) return;
 
     const room = c.room;
     switch (msg.t) {
+      case 'signOut':
+        room?.leave(c);
+        this.store.signOut(c.token);
+        c.token = '';
+        c.profile = null;
+        c.hello = false;
+        c.send({ t: 'account', email: null });
+        return;
       case 'listRooms':
         c.send({ t: 'rooms', rooms: this.roomList() });
         return;
@@ -132,14 +150,7 @@ export class Lobby {
         } else if (r.password && r.password !== msg.password) {
           return c.send({ t: 'error', message: 'Could not rejoin: wrong password.' });
         }
-        // Our previous connection is still seated if the server never saw it drop.
-        const stale = r.members.find((m) => m.token === c.token);
-        if (stale) {
-          room?.leave(c);
-          r.replace(stale, c);
-          stale.send({ t: 'rooms', rooms: this.roomList() });
-          return;
-        }
+        if (this.takeSeat(r, c)) return;
         if (r.members.length >= r.maxPlayers) return c.send({ t: 'error', message: 'Could not rejoin: the room is full.' });
         room?.leave(c);
         r.join(c, team);
@@ -150,6 +161,7 @@ export class Lobby {
         if (!r) return c.send({ t: 'error', message: 'That room no longer exists.' });
         if (r === room) return;
         if (r.password && r.password !== msg.password) return c.send({ t: 'error', message: 'Wrong password.' });
+        if (this.takeSeat(r, c)) return;
         if (r.members.length >= r.maxPlayers) return c.send({ t: 'error', message: 'The room is full.' });
         room?.leave(c);
         r.join(c);
@@ -226,6 +238,51 @@ export class Lobby {
         break;
       default:
         break;
+    }
+  }
+
+  /**
+   * The same profile can't play twice in a room: a stale connection the server never saw drop,
+   * another tab, or another device signed in to the same account. The newcomer takes its seat.
+   */
+  private takeSeat(r: Room, c: Conn): boolean {
+    const seated = c.profile && r.members.find((m) => m !== c && m.profile?.id === c.profile!.id);
+    if (!seated) return false;
+    c.room?.leave(c);
+    r.replace(seated, c);
+    seated.send({ t: 'rooms', rooms: this.roomList() });
+    return true;
+  }
+
+  private async googleSignIn(c: Conn, credential: unknown, token: unknown): Promise<void> {
+    if (!this.google) return c.send({ t: 'error', message: 'Google sign-in is not set up on this server.' });
+    if (typeof credential !== 'string' || credential.length > 8192) return;
+    if (c.signingIn) return;
+    c.signingIn = true;
+    let who;
+    try {
+      who = await this.google.verify(credential);
+    } catch (e) {
+      console.warn('Google sign-in rejected:', (e as Error).message);
+      return c.send({ t: 'error', message: 'Google sign-in failed, please try again.' });
+    } finally {
+      c.signingIn = false;
+    }
+    if (!this.conns.has(c)) return;
+    // Sessions are per browser: keep the one it already has, or start one.
+    if (!c.token) c.token = typeof token === 'string' && token.length >= 16 ? token.slice(0, 128) : randomBytes(16).toString('hex');
+    const profile = this.store.signInWithGoogle(c.token, who);
+    c.profile = profile;
+    c.send({ t: 'me', profile });
+    c.send({ t: 'account', email: this.store.account(c.token), signedIn: true });
+    if (c.room) {
+      // Signed in to an account that is already playing here on another device: one seat per player.
+      const twin = c.room.members.find((m) => m !== c && m.profile?.id === profile.id);
+      if (twin) {
+        c.room.leave(twin, 'you continued on another device');
+        twin.send({ t: 'rooms', rooms: this.roomList() });
+      }
+      c.room.broadcastState();
     }
   }
 

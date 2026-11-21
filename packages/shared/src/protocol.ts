@@ -106,8 +106,11 @@ export interface RoomState {
 }
 
 export type ClientMessage =
-  /** token: the browser's secret identity; the server keeps a profile per token. */
+  /** token: the browser's secret session; the server maps it to a profile. */
   | { t: 'hello'; v: number; name: string; avatar: string; token?: string }
+  /** credential: an ID token from the Google sign-in button; signs this browser's session in. */
+  | { t: 'googleSignIn'; credential: string; token: string }
+  | { t: 'signOut' }
   /** Get back into a room after a disconnect or reload; recreates it if the server restarted. */
   | { t: 'rejoin'; id: string; name: string; password: string; team: TeamId }
   | { t: 'leaderboard' }
@@ -136,8 +139,11 @@ export type ClientMessage =
 export type ChatKind = 'chat' | 'system' | 'goal' | 'join' | 'leave';
 
 export type ServerMessage =
-  | { t: 'welcome'; id: number }
+  /** googleClientId: set when the server offers Google sign-in. */
+  | { t: 'welcome'; id: number; googleClientId?: string }
   | { t: 'me'; profile: ProfileSummary }
+  /** The Google account this browser is signed in with (null: none). signedIn: in answer to a sign-in. */
+  | { t: 'account'; email: string | null; signedIn?: boolean }
   | { t: 'leaderboard'; entries: ProfileSummary[] }
   | { t: 'matchEnd'; summary: MatchSummary }
   | { t: 'rooms'; rooms: RoomSummary[] }
