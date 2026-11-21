@@ -73,7 +73,9 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
   up, keeping the rating of whichever profile played more games). Signing out ends only that device's session.
 - Without signing in you play as a guest: the profile lives in one browser (a secret session token in local
   storage). Signed-in browsers use the same token as their session, linked to the account on the server.
-- A profile has a rating (Elo on team averages, starting at 1000) and career totals. The lobby shows a leaderboard, and
+- A profile has a rating (Elo on team averages, starting at 1000) and career totals.
+  To clear the ranking, raise `SEASON` in `packages/server/src/store.ts` and deploy: every profile goes back
+  to 1000 with empty stats, keeping names, avatars and Google sign-ins. The lobby shows a leaderboard, and
   admins can **Balance teams** by rating.
 - Every finished match shows a summary: goals, assists, shots on target, saves, possession, fastest shot,
   MVP and rating changes. Only matches with players on both teams are rated.

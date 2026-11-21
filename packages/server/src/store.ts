@@ -5,6 +5,12 @@ import { MAX_NAME, type CareerStats, type ProfileSummary } from '@hyperhax/share
 import type { GoogleIdentity } from './google';
 
 export const START_RATING = 1000;
+/**
+ * Raise this to clear the ranking: on the next start every profile from an earlier season goes
+ * back to the starting rating with empty career stats. Names, avatars and sign-ins stay.
+ * 2: cleared after Google sign-in arrived (November 2026).
+ */
+export const SEASON = 2;
 /** How much one match can move a rating. */
 const K_FACTOR = 32;
 
@@ -15,6 +21,8 @@ interface StoredProfile extends ProfileSummary {
   google?: { sub: string; email: string };
   created: number;
   lastSeen: number;
+  /** The ranking season the rating and stats belong to (missing: season 1). */
+  season?: number;
   /** Goes up with every change; decides which copy wins when two servers share the file. */
   rev: number;
 }
@@ -50,6 +58,7 @@ export class ProfileStore {
 
   constructor(private readonly file: string) {
     for (const p of this.readFile()) this.index(p);
+    if (this.dirty) this.scheduleSave();
   }
 
   private readFile(): StoredProfile[] {
@@ -59,7 +68,12 @@ export class ProfileStore {
       return (data.profiles ?? []).map((p) => {
         // Before Google sign-in, a profile had exactly one browser token.
         const { tokenHash, ...rest } = p as StoredProfile & { tokenHash?: string };
-        return { ...emptyCareer(), ...rest, tokenHashes: rest.tokenHashes ?? (tokenHash ? [tokenHash] : []), rev: p.rev ?? 0 };
+        const profile = { ...emptyCareer(), ...rest, tokenHashes: rest.tokenHashes ?? (tokenHash ? [tokenHash] : []), rev: p.rev ?? 0 };
+        if ((profile.season ?? 1) < SEASON) {
+          Object.assign(profile, emptyCareer(), { rating: START_RATING, season: SEASON, rev: profile.rev + 1 });
+          this.dirty = true;
+        }
+        return profile;
       });
     } catch (e) {
       console.error(`Could not read ${this.file}`, e);
@@ -85,7 +99,7 @@ export class ProfileStore {
     let id: string;
     do id = randomBytes(4).toString('hex');
     while (this.byId.has(id) || this.removed.has(id));
-    const p: StoredProfile = { id, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), rev: 0, ...emptyCareer(), ...fields };
+    const p: StoredProfile = { id, rating: START_RATING, created: Date.now(), lastSeen: Date.now(), season: SEASON, rev: 0, ...emptyCareer(), ...fields };
     this.index(p);
     return p;
   }

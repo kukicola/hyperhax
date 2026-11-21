@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ProfileStore, START_RATING } from '../src/store';
+import { ProfileStore, SEASON, START_RATING } from '../src/store';
 
 const file = () => join(mkdtempSync(join(tmpdir(), 'hyperhax-')), 'profiles.json');
 
@@ -71,6 +71,29 @@ describe('profile store', () => {
     expect(after.get(a.id)).toMatchObject({ games: 1, goals: 2 });
     expect(after.get(late.id)?.name).toBe('Bob');
     expect(after.leaderboard().map((p) => p.name)).toEqual(['Alice']);
+  });
+
+  it('a new season clears ratings and stats but keeps players and their sign-ins', () => {
+    const f = file();
+    const hash = (t: string) => createHash('sha256').update(t).digest('hex');
+    const veteran = {
+      id: 'bbbb0001', tokenHashes: [hash('token-veteran-00000')], google: { sub: 'g-1', email: 'v@example.com' },
+      name: 'Veteran', avatar: 'V', rating: 1234, created: 1, lastSeen: 1, rev: 7, season: SEASON - 1,
+      games: 40, wins: 30, losses: 10, goals: 55, assists: 12, ownGoals: 1, saves: 9, shots: 80, mvps: 11,
+    };
+    writeFileSync(f, JSON.stringify({ version: 1, profiles: [veteran, { ...veteran, id: 'bbbb0002', tokenHashes: [], google: undefined, season: undefined }] }));
+
+    const s = new ProfileStore(f);
+    expect(s.get('bbbb0001')).toMatchObject({ name: 'Veteran', avatar: 'V', rating: START_RATING, games: 0, wins: 0, goals: 0, mvps: 0 });
+    expect(s.get('bbbb0002')).toMatchObject({ rating: START_RATING, games: 0 });
+    expect(s.leaderboard()).toEqual([]);
+    expect(s.account('token-veteran-00000')).toBe('v@example.com');
+    expect(s.login('token-veteran-00000', 'Veteran', 'V').id).toBe('bbbb0001');
+
+    // Saved right away, and only once: a match in the new season survives the next restart.
+    s.applyMatch({ winner: 1, teams: [{ profileId: 'bbbb0001', team: 1 }], stats: new Map(), mvp: null }, true);
+    s.flush();
+    expect(new ProfileStore(f).get('bbbb0001')).toMatchObject({ games: 1, wins: 1 });
   });
 
   it('does not change anything for unrated matches', () => {
@@ -148,7 +171,7 @@ describe('profile store', () => {
     it('persists accounts, reads old single-token files and never brings back merged profiles', () => {
       const f = file();
       const hash = (t: string) => createHash('sha256').update(t).digest('hex');
-      const old = { id: 'aaaa0001', tokenHash: hash('token-legacy-000000'), name: 'Old', avatar: '', rating: 1100, created: 1, lastSeen: 1, rev: 3, games: 5 };
+      const old = { id: 'aaaa0001', tokenHash: hash('token-legacy-000000'), name: 'Old', avatar: '', rating: 1100, created: 1, lastSeen: 1, rev: 3, season: SEASON, games: 5 };
       const guest = { ...old, id: 'aaaa0002', tokenHash: hash('token-guest-0000000'), name: 'Guest', rating: 990, games: 1 };
       writeFileSync(f, JSON.stringify({ version: 1, profiles: [old, guest] }));
 
