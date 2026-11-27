@@ -29,6 +29,7 @@ ssh dokku@<server> apps:create hyperhax
 ssh root@<server> 'mkdir -p /var/lib/dokku/data/storage/hyperhax && chown 1000:1000 /var/lib/dokku/data/storage/hyperhax'
 ssh dokku@<server> storage:mount hyperhax /var/lib/dokku/data/storage/hyperhax:/app/data
 ssh dokku@<server> domains:set hyperhax <domain>
+ssh dokku@<server> git:set hyperhax deploy-branch main
 git remote add dokku dokku@<server>:hyperhax
 ```
 
@@ -42,8 +43,22 @@ ssh dokku@<server> config:set hyperhax GOOGLE_CLIENT_ID=<id>.apps.googleusercont
 
 No client secret is needed. Without `GOOGLE_CLIENT_ID` the sign-in button is hidden and everyone plays as a guest.
 
-After that, every push to `main` deploys automatically once CI passes (`.github/workflows/deploy.yml`), using the
-`DOKKU_SSH_PRIVATE_KEY` and `DOKKU_SSH_HOST_KEY` repository secrets. `git push dokku main` also works by hand. Players are put back in their room automatically after a deploy, but a running
+If the server is IPv6-only, its containers need IPv6 too, or the build can't install packages and Google sign-in
+can't fetch Google's keys. As root, put `{ "ipv6": true, "fixed-cidr-v6": "fd00:d0c::/64", "ip6tables": true }` in
+`/etc/docker/daemon.json` and restart Docker, then build on the host network:
+
+```bash
+ssh dokku@<server> docker-options:add hyperhax build "--network=host"
+```
+
+For HTTPS, install the [dokku-letsencrypt](https://github.com/dokku/dokku-letsencrypt) plugin and run
+`letsencrypt:enable hyperhax` and `letsencrypt:cron-job --add`. Behind Cloudflare in Full (strict) mode the first
+certificate can't be issued through the proxy (Cloudflare forwards the challenge to port 443, where there is no
+certificate yet): switch the DNS record to "DNS only" for that one run, or load an existing certificate with
+`certs:add` first. Renewals then work through the proxy.
+
+Deploy by hand from a machine that can reach the server (over IPv6 if the server has no IPv4):
+`git push dokku main`. Players are put back in their room automatically after a deploy, but a running
 match is lost. Use HTTPS on the domain if you can; the client connects with `wss://` when the page is on HTTPS.
 
 ## Gameplay
