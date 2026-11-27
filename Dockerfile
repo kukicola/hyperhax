@@ -20,6 +20,8 @@ RUN npm ci --omit=dev --workspace=@hyperhax/server --workspace=@hyperhax/shared 
 COPY --from=build /app/packages/shared/src packages/shared/src
 COPY --from=build /app/packages/server/dist packages/server/dist
 COPY --from=build /app/packages/client/dist packages/client/dist
+# Dokku reads the health check from here when deploying a prebuilt image (scripts/deploy.sh).
+COPY app.json ./
 # Player profiles; mount persistent storage here (owned by uid 1000).
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node

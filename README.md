@@ -57,8 +57,10 @@ certificate can't be issued through the proxy (Cloudflare forwards the challenge
 certificate yet): switch the DNS record to "DNS only" for that one run, or load an existing certificate with
 `certs:add` first. Renewals then work through the proxy.
 
-Deploy by hand from a machine that can reach the server (over IPv6 if the server has no IPv4):
-`git push dokku main`. Players are put back in their room automatically after a deploy, but a running
+Deploy by hand from a machine with Docker that can reach the server (over IPv6 if the server has no IPv4):
+`scripts/deploy.sh`. It builds the image locally and streams it to Dokku with `git:load-image`, so a small
+server only has to start it (`DOKKU_SSH` sets the SSH host alias, default `hyperhax-dokku`; `PLATFORM` the
+server's architecture, default `linux/amd64`). `git push dokku main` also works, but builds on the server. Players are put back in their room automatically after a deploy, but a running
 match is lost. Use HTTPS on the domain if you can; the client connects with `wss://` when the page is on HTTPS.
 
 ## Gameplay
