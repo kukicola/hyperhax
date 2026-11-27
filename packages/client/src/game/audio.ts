@@ -70,6 +70,17 @@ class Audio {
   tick(): void {
     this.play(TICK);
   }
+
+  /** 30 seconds left: two rising notes. */
+  timeWarning(): void {
+    [659.25, 987.77].forEach((f, i) => setTimeout(() => this.play(NOTE, 1.1, f / 440), i * 170));
+  }
+
+  /** Final countdown, one beep per second; the last three are higher and louder. */
+  countdown(secondsLeft: number): void {
+    const last = secondsLeft <= 3;
+    this.play(TICK, last ? 1.5 : 1, last ? 1.5 : 1);
+  }
 }
 
 export const audio = new Audio();

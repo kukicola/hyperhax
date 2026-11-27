@@ -110,6 +110,67 @@ function TeamColumn({ team, players, isAdmin, me, locked }: { team: TeamId; play
   );
 }
 
+/** "10 goals or 10 min" for a pair of limits (0 = none). */
+export function limitsText(score: number, time: number): string {
+  return [score && `${score} goals`, time && `${time} min`].filter(Boolean).join(' or ') || 'no limit';
+}
+
+function LimitSelect({ label, value, unit, disabled, onChange }: { label: string; value: number; unit: string; disabled: boolean; onChange: (v: number) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">{label}</span>
+      <select className="field !py-2" disabled={disabled} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {Array.from({ length: 15 }, (_, i) => (
+          <option key={i} value={i}>{i === 0 ? '∞' : `${i}${unit}`}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Best of 1 or best of 3, with the limits of a game and of the decider. */
+function MatchFormat({ settings: s, bestOf3, disabled }: { settings: GameSettings; bestOf3: boolean; disabled: boolean }) {
+  const patch = (p: Partial<GameSettings>) => send({ t: 'settings', settings: p });
+  const setFormat = (v: boolean) => send({ t: 'settings', settings: {}, bestOf3: v });
+  return (
+    <div className="rounded-2xl border border-white/5 bg-black/20 p-4">
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+        <div>
+          <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Match format</span>
+          <div className="flex overflow-hidden rounded-xl border border-white/10">
+            {[false, true].map((v) => (
+              <button
+                key={String(v)}
+                className={clsx('px-4 py-2 font-display text-sm font-bold transition disabled:opacity-50', bestOf3 === v ? 'bg-accent/80 text-black' : 'bg-black/20 text-white/70 hover:bg-white/10')}
+                disabled={disabled}
+                onClick={() => setFormat(v)}
+              >
+                {v ? 'Best of 3' : 'Single game'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex gap-3">
+          <LimitSelect label={bestOf3 ? 'Games 1–2: goals' : 'Goals'} value={s.scoreLimit} unit="" disabled={disabled} onChange={(v) => patch({ scoreLimit: v })} />
+          <LimitSelect label={bestOf3 ? 'Games 1–2: time' : 'Time'} value={s.timeLimit} unit=" min" disabled={disabled} onChange={(v) => patch({ timeLimit: v })} />
+        </div>
+        {bestOf3 && (
+          <div className="flex gap-3">
+            <LimitSelect label="Decider: goals" value={s.deciderScoreLimit} unit="" disabled={disabled} onChange={(v) => patch({ deciderScoreLimit: v })} />
+            <LimitSelect label="Decider: time" value={s.deciderTimeLimit} unit=" min" disabled={disabled} onChange={(v) => patch({ deciderTimeLimit: v })} />
+          </div>
+        )}
+      </div>
+      <p className="mt-3 text-xs text-white/40">
+        {bestOf3
+          ? 'First team to win 2 games takes the match. Teams switch sides after every game; the series is rated as one match, and a 2–0 win counts more than 2–1.'
+          : 'One game decides the match.'}{' '}
+        A game tied at the time limit goes to golden goal.
+      </p>
+    </div>
+  );
+}
+
 function AdminSettings({ settings, disabled }: { settings: GameSettings; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const patch = (p: Partial<GameSettings>) => send({ t: 'settings', settings: p });
@@ -150,8 +211,8 @@ export function RoomPanel() {
             <p className="text-sm text-white/45">
               {room.mapName} · {room.players.length}/{room.maxPlayers} players ·{' '}
               {room.bestOf3
-                ? `best of 3 (10 goals or 10 min, decider 5 and 5, sides switch every game)`
-                : `${s.scoreLimit ? `first to ${s.scoreLimit}` : 'no score limit'} · ${s.timeLimit ? `${s.timeLimit} min` : 'no time limit'}`}{' '}
+                ? `best of 3: games to ${limitsText(s.scoreLimit, s.timeLimit)}, decider to ${limitsText(s.deciderScoreLimit, s.deciderTimeLimit)}`
+                : `single game to ${limitsText(s.scoreLimit, s.timeLimit)}`}{' '}
               · {room.ranked ? 'ranked' : 'unranked'}
             </p>
             {room.series && (
@@ -204,22 +265,6 @@ export function RoomPanel() {
               <button className="btn btn-ghost !py-3" disabled={room.playing} onClick={() => send({ t: 'balanceTeams' })} title="Split players into even teams by rating">
                 <Scale size={16} /> Balance teams
               </button>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Score limit</span>
-                <select className="field !py-2" disabled={room.playing || room.bestOf3} value={s.scoreLimit} onChange={(e) => send({ t: 'settings', settings: { scoreLimit: Number(e.target.value) } })}>
-                  {Array.from({ length: 15 }, (_, i) => (
-                    <option key={i} value={i}>{i === 0 ? '∞' : i}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Time limit</span>
-                <select className="field !py-2" disabled={room.playing || room.bestOf3} value={s.timeLimit} onChange={(e) => send({ t: 'settings', settings: { timeLimit: Number(e.target.value) } })}>
-                  {Array.from({ length: 15 }, (_, i) => (
-                    <option key={i} value={i}>{i === 0 ? '∞' : `${i} min`}</option>
-                  ))}
-                </select>
-              </label>
               <label className="block min-w-40 flex-1">
                 <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Stadium</span>
                 <div className="flex gap-2">
@@ -254,14 +299,9 @@ export function RoomPanel() {
                 disabled={room.playing}
                 onChange={(v) => send({ t: 'settings', settings: {}, ranked: v })}
               />
-              <Toggle
-                label="Best of 3"
-                checked={room.bestOf3}
-                disabled={room.playing}
-                onChange={(v) => send({ t: 'settings', settings: {}, bestOf3: v })}
-              />
               <span className="text-xs text-white/40">Click or right-click a player to move them, make them admin or kick them. Drag to move between teams.</span>
             </div>
+            <MatchFormat settings={s} bestOf3={room.bestOf3} disabled={room.playing} />
             <AdminSettings settings={s} disabled={room.playing} />
           </>
         ) : (

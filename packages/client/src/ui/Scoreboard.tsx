@@ -1,4 +1,5 @@
 import { PHASE_KICKOFF } from '@hyperhax/shared';
+import clsx from 'clsx';
 import gsap from 'gsap';
 import { useEffect, useRef } from 'react';
 import { useStore } from '../store';
@@ -38,7 +39,14 @@ export function Scoreboard() {
           <Score value={hud.red} team={1} />
         </div>
         <div className="flex min-w-32 flex-col items-center px-4">
-          <span className="font-display text-2xl font-bold tabular-nums">{fmt(hud.seconds)}</span>
+          <span
+            className={clsx(
+              'font-display text-2xl font-bold tabular-nums',
+              limit && !hud.overtime && limit - hud.seconds <= 10 ? 'animate-pulse text-red-300' : limit && !hud.overtime && limit - hud.seconds <= 30 && 'text-amber-300',
+            )}
+          >
+            {fmt(hud.seconds)}
+          </span>
           <span className="font-display text-xs font-bold tracking-[0.2em] text-white/45 uppercase">
             {hud.overtime ? <span className="text-amber-300">Overtime</span> : hud.phase === PHASE_KICKOFF ? 'Kick-off' : limit ? `of ${fmt(limit)}` : `first to ${settings.scoreLimit || '∞'}`}
           </span>
@@ -50,7 +58,7 @@ export function Scoreboard() {
       </div>
       {series && (
         <div className="glass flex items-center gap-3 rounded-xl px-4 py-1 font-display text-sm font-bold tracking-[0.15em] uppercase">
-          <span className="text-white/55">{series.game === 3 ? 'Decider' : `Game ${series.game}`} · first to {settings.scoreLimit}</span>
+          <span className="text-white/55">{series.game === 3 ? 'Decider' : `Game ${series.game}`} of 3</span>
           <span className="tabular-nums">
             <span className="text-[#ff8b9a]">{series.red}</span>
             <span className="mx-1.5 text-white/30">–</span>

@@ -27,7 +27,9 @@ for (const [action, codes] of Object.entries(KEY_BINDINGS)) {
 // mapping === 'standard'; otherwise they follow the controller's own order.
 const PAD_KICK = [0, 2, 7]; // A / X / RT
 const PAD_DASH = [1, 4, 5, 6]; // B / LB / RB / LT
+/** Start / Options / Menu, and Back / Share / View. */
 const PAD_START = 9;
+const PAD_SELECT = 8;
 // Unknown layout: only trust the first stick and the face buttons, which nearly all controllers put first.
 const RAW_KICK = [0, 2];
 const RAW_DASH = [1, 3];
@@ -43,7 +45,9 @@ const isTyping = (el: Element | null) =>
 export class InputManager {
   private keys = new Set<string>();
   private startWasDown = false;
+  private selectWasDown = false;
   onStart: (() => void) | null = null;
+  onSelect: (() => void) | null = null;
   onGamepadChange: ((name: string | null) => void) | null = null;
 
   constructor() {
@@ -94,6 +98,7 @@ export class InputManager {
       this.keys.clear();
     }
     let start = false;
+    let select = false;
     let ax = 0;
     let ay = 0;
     let analog = false;
@@ -119,9 +124,12 @@ export class InputManager {
       if ((standard ? PAD_KICK : RAW_KICK).some(b)) bits |= INPUT_KICK;
       if ((standard ? PAD_DASH : RAW_DASH).some(b)) bits |= INPUT_DASH;
       if (standard && b(PAD_START)) start = true;
+      if (standard && b(PAD_SELECT)) select = true;
     }
     if (start && !this.startWasDown) this.onStart?.();
     this.startWasDown = start;
+    if (select && !this.selectWasDown) this.onSelect?.();
+    this.selectWasDown = select;
     if ((bits & INPUT_UP) && (bits & INPUT_DOWN)) bits &= ~(INPUT_UP | INPUT_DOWN);
     if ((bits & INPUT_LEFT) && (bits & INPUT_RIGHT)) bits &= ~(INPUT_LEFT | INPUT_RIGHT);
     // Keys and the D-pad win over the stick.

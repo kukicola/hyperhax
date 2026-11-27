@@ -1,9 +1,13 @@
 /** Durations are in ticks of the original 60 Hz game; the simulation converts them to its own rate. */
 export interface GameSettings {
-  /** Goals needed to win, 0 = unlimited. */
+  /** Goals needed to win a game, 0 = unlimited. In a best of 3: games 1 and 2. */
   scoreLimit: number;
-  /** Minutes, 0 = unlimited. */
+  /** Minutes per game, 0 = unlimited. In a best of 3: games 1 and 2. */
   timeLimit: number;
+  /** Score limit of the deciding game 3 of a best of 3. */
+  deciderScoreLimit: number;
+  /** Time limit (minutes) of the deciding game 3 of a best of 3. */
+  deciderTimeLimit: number;
   /** Ticks of holding kick to reach full power. */
   chargeTicks: number;
   /** Kick strength multiplier for a tap. */
@@ -19,8 +23,10 @@ export interface GameSettings {
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  scoreLimit: 3,
-  timeLimit: 3,
+  scoreLimit: 10,
+  timeLimit: 10,
+  deciderScoreLimit: 5,
+  deciderTimeLimit: 5,
   chargeTicks: 42,
   minKickPower: 0.5,
   maxKickPower: 1.4,
@@ -34,6 +40,8 @@ type Range = { min: number; max: number; step: number; int?: boolean };
 export const SETTINGS_LIMITS: Record<keyof GameSettings, Range> = {
   scoreLimit: { min: 0, max: 14, step: 1, int: true },
   timeLimit: { min: 0, max: 14, step: 1, int: true },
+  deciderScoreLimit: { min: 0, max: 14, step: 1, int: true },
+  deciderTimeLimit: { min: 0, max: 14, step: 1, int: true },
   chargeTicks: { min: 1, max: 180, step: 1, int: true },
   minKickPower: { min: 0, max: 3, step: 0.05 },
   maxKickPower: { min: 0, max: 3, step: 0.05 },
@@ -65,10 +73,7 @@ export function kickPowerFor(settings: GameSettings, charge: number): number {
 /** Games a team must win to take a best-of-3 series. */
 export const SERIES_WINS = 2;
 
-/**
- * Score and time limits of a best-of-3 game (1-based): the first two go to 10 goals or 10 minutes,
- * the decider to 5 goals or 5 minutes.
- */
-export function seriesLimits(game: number): Pick<GameSettings, 'scoreLimit' | 'timeLimit'> {
-  return game < 3 ? { scoreLimit: 10, timeLimit: 10 } : { scoreLimit: 5, timeLimit: 5 };
+/** Settings of a best-of-3 game (1-based): game 3, the decider, has its own score and time limits. */
+export function seriesGameSettings(settings: GameSettings, game: number): GameSettings {
+  return game < 3 ? settings : { ...settings, scoreLimit: settings.deciderScoreLimit, timeLimit: settings.deciderTimeLimit };
 }

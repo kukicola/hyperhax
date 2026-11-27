@@ -24,7 +24,8 @@ export function ControlsList() {
       <Row label="Kick (hold to charge)" keys={['Space', 'X', 'K']} pad="A / RT" />
       <Row label="Dash" keys={['Shift', 'Z', 'L']} pad="B / RB" />
       <Row label="Chat" keys={['Enter']} pad="" />
-      <Row label="Room menu" keys={['Esc']} pad="Start" />
+      <Row label="Room menu" keys={['Esc']} pad="Share/View" />
+      <Row label="Pause / resume (admin)" keys={['P']} pad="Options" />
       <Row label="Zoom in / out / fit" keys={['=', '-', '0']} pad="" />
     </div>
   );

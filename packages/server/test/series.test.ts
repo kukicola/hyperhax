@@ -98,6 +98,17 @@ describe('best of 3', () => {
     expect(store.get(bob.c.profile!.id)!.rating).toBe(START_RATING - 24);
   });
 
+  it('uses the limits the admin picked for the games and the decider', () => {
+    const { room } = setup();
+    room.updateSettings({ scoreLimit: 7, timeLimit: 6, deciderScoreLimit: 3, deciderTimeLimit: 2 });
+    room.start();
+    expect(room.sim!.settings).toMatchObject({ scoreLimit: 7, timeLimit: 6 });
+    finishGame(room, 7, 1);
+    expect(room.sim!.settings).toMatchObject({ scoreLimit: 7, timeLimit: 6 });
+    finishGame(room, 7, 2);
+    expect(room.sim!.settings).toMatchObject({ scoreLimit: 3, timeLimit: 2 });
+  });
+
   it('stopping a series midway rates nothing; a single game still works when turned off', () => {
     const { store, room, alice } = setup();
     room.start();

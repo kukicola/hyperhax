@@ -69,18 +69,20 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
 | Kick, hold to charge | Space / X / K | A / X / RT |
 | Dash | Shift / Z / L | B / LB / RB / LT |
 | Chat | Enter | |
-| Room menu | Esc | Start |
+| Room menu | Esc | Share / View (or Options when not the admin) |
+| Pause / resume (admin) | P | Options / Start |
 
 - **Charged kick**: the kick happens when you *release* the button. A tap is a soft touch (50% of the map's
   `kickStrength`), holding for ~0.7s winds up to 140%. While you hold kick you move with the map's
   `kickingAcceleration`/`kickingDamping`, like holding kick in the original. If the ball isn't in reach when you
   release, the shot still fires if it arrives within a short grace window.
 - **Dash**: adds a burst of speed in the direction you're holding (or the direction you're already moving), with a 3s cooldown.
-- **Best of 3** (on by default, a room toggle): a match is a series. Games 1 and 2 go to 10 goals or 10
-  minutes, the decider to 5 goals or 5 minutes, and the teams switch colors (and so sides) after every game.
-  The series counts as one match for ratings and career stats; a 2-0 sweep moves ratings 1.5x as much as a
-  2-1 win. Stopping a series before it's decided rates nothing. Turn it off to play single games with the
-  room's own score and time limits.
+- **Match format**: *Best of 3* (default) or *Single game*. In a best of 3, games 1 and 2 go to 10 goals or
+  10 minutes and the decider to 5 goals or 5 minutes (the admin can change both), and the teams switch colors
+  (and so sides) after every game. The series counts as one match for ratings and career stats; a 2-0 sweep
+  moves ratings 1.5x as much as a 2-1 win. Stopping a series before it's decided rates nothing.
+- **Clock sounds**: a warning with 30 seconds left, a beep for each of the last 10, and a whistle when a tied
+  game goes to golden goal.
 - The room admin can tune all of this (charge time, tap/full power, grace window, dash cooldown and strength) under
   *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
 - Stadiums: **Futsal x3** (default) and **Futsal x2**, a smaller 2v2 version of it, are built in; admins can load any HaxBall `.hbs` file. Every stadium is drawn with the HyperHax court style (lit court, glowing lines, team-tinted halves and nets) while the geometry stays exactly as defined.

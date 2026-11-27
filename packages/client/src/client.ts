@@ -77,6 +77,7 @@ export const session = new GameSession(send, {
   },
   hud(s, overtime) {
     const prev = get().hud;
+    timeCues(prev, Math.floor(s.time), overtime);
     const pauseCountdown = s.pauseTimer;
     const next: Hud = { red: s.red, blue: s.blue, seconds: Math.floor(s.time), phase: s.phase, overtime, pauseCountdown };
     if (
@@ -87,6 +88,17 @@ export const session = new GameSession(send, {
     }
   },
 });
+
+/** Sounds for the time limit: a warning with 30 seconds left, a beep for each of the last 10, a whistle for overtime. */
+function timeCues(prev: Hud, seconds: number, overtime: boolean): void {
+  if (overtime && !prev.overtime) audio.whistle();
+  const limit = (session.sim?.settings.timeLimit ?? 0) * 60;
+  // Only on the clock ticking over, not when joining a running game.
+  if (!limit || seconds !== prev.seconds + 1) return;
+  const left = limit - seconds;
+  if (left === 30) audio.timeWarning();
+  else if (left >= 1 && left <= 10) audio.countdown(left);
+}
 
 function celebrate(team: 1 | 2, big: boolean): void {
   if (!get().prefs.effects) return;
@@ -302,9 +314,30 @@ input.onGamepadChange = (name) => {
   if (name && !had) get().toast(`🎮 ${name} connected`, 'success');
 };
 
-input.onStart = () => {
+const isAdmin = () => !!get().room && get().room!.adminId === get().myId;
+
+function togglePause(): void {
+  if (!get().room?.playing) return;
+  if (isAdmin()) send({ t: 'pause' });
+  else get().toast('Only the room admin can pause');
+}
+
+const toggleMenu = () => {
   if (get().room?.playing) set({ panelOpen: !get().panelOpen });
 };
+
+// Start / Options pauses for the admin during a game and opens the room menu otherwise; Back / Share / View always opens it.
+input.onStart = () => {
+  if (get().room?.playing && isAdmin()) togglePause();
+  else toggleMenu();
+};
+input.onSelect = toggleMenu;
+
+window.addEventListener('keydown', (e) => {
+  const el = document.activeElement;
+  if (e.code !== 'KeyP' || e.repeat || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
+  togglePause();
+});
 
 applyPrefs();
 conn.connect();

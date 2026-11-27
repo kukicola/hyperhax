@@ -11,7 +11,7 @@ import {
   RED,
   sanitizeSettings,
   SERIES_WINS,
-  seriesLimits,
+  seriesGameSettings,
   Simulation,
   SPECTATORS,
   type ChatKind,
@@ -372,8 +372,8 @@ export class Room {
   }
 
   private startGame(): void {
-    // A series sets its own limits: 10 goals or 10 minutes, the decider 5 and 5.
-    const settings = this.series ? { ...this.settings, ...seriesLimits(this.series.game) } : this.settings;
+    // The decider of a series has its own limits.
+    const settings = this.series ? seriesGameSettings(this.settings, this.series.game) : this.settings;
     const sim = new Simulation(this.stadium, settings);
     for (const c of this.members) {
       const team = this.teams.get(c.id) ?? SPECTATORS;
@@ -396,8 +396,10 @@ export class Room {
     s.swapped = !s.swapped;
     s.game++;
     this.stats?.nextGame(s.swapped);
-    this.system(`Game ${s.game}${s.game === 3 ? ' (decider)' : ''}: sides switched, first to ${seriesLimits(s.game).scoreLimit}`);
     this.startGame();
+    const { scoreLimit, timeLimit } = this.sim!.settings;
+    const limits = [scoreLimit && `first to ${scoreLimit}`, timeLimit && `${timeLimit} min`].filter(Boolean).join(' or ') || 'no limits';
+    this.system(`Game ${s.game}${s.game === 3 ? ' (decider)' : ''}: sides switched, ${limits}`);
   }
 
   stop(): void {
