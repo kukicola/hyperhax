@@ -2,7 +2,7 @@ import { Packr } from 'msgpackr';
 import type { TeamId } from './constants';
 import type { GameSettings } from './settings';
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const MAX_NAME = 20;
 export const MAX_AVATAR = 2;
 export const MAX_CHAT = 140;
@@ -62,11 +62,14 @@ export interface MatchPlayerStats {
 }
 
 export interface MatchSummary {
+  /** Goals, or games won when it was a best-of-3 series. */
   red: number;
   blue: number;
   winner: 1 | 2;
   /** Seconds played. */
   duration: number;
+  /** Score of every game of a best-of-3 series (in the final colors); null for a single match. */
+  games: { red: number; blue: number }[] | null;
   map: string;
   /** Possession share of red and blue (0..1). */
   possession: [number, number];
@@ -88,6 +91,14 @@ export interface PlayerInfo {
   ping: number;
 }
 
+/** A best-of-3 series being played. Games won are counted for the colors the teams have now. */
+export interface SeriesState {
+  /** 1-based number of the game being played. */
+  game: number;
+  red: number;
+  blue: number;
+}
+
 export interface RoomState {
   id: string;
   name: string;
@@ -99,6 +110,9 @@ export interface RoomState {
   teamsLocked: boolean;
   /** Matches update ratings and career stats. */
   ranked: boolean;
+  /** Start a best-of-3 series (sides switched after every game) instead of a single match. */
+  bestOf3: boolean;
+  series: SeriesState | null;
   mapId: string;
   mapName: string;
   playing: boolean;
@@ -128,7 +142,7 @@ export type ClientMessage =
   | { t: 'start' }
   | { t: 'stop' }
   | { t: 'pause' }
-  | { t: 'settings'; settings: Partial<GameSettings>; teamsLocked?: boolean; ranked?: boolean }
+  | { t: 'settings'; settings: Partial<GameSettings>; teamsLocked?: boolean; ranked?: boolean; bestOf3?: boolean }
   | { t: 'setMap'; id: string }
   | { t: 'uploadMap'; source: string }
   | { t: 'randomize' }
@@ -156,13 +170,14 @@ export type ServerMessage =
   | { t: 'pings'; pings: [number, number][] }
   /** A stadium to load; sent on join and when the map changes. */
   | { t: 'map'; id: string; source: string }
-  /** A game started; the client should build a simulation for it. */
+  /** A game started (also the next game of a series); the client should build a simulation for it. */
   | { t: 'gameStart'; settings: GameSettings }
   | { t: 'gameStop' }
   /** Snapshot: a = last applied input seq of this client, q = input queue length, s = packed Snapshot. */
   | { t: 's'; a: number; q: number; s: Uint8Array }
   | { t: 'goal'; team: 1 | 2; scorer: number | null; assist: number | null; ownGoal: boolean; speed: number }
-  | { t: 'victory'; team: 1 | 2 };
+  /** A game was won. series: the series after this game (colors as they were in it). */
+  | { t: 'victory'; team: 1 | 2; series?: SeriesState & { over: boolean } };
 
 const packr = new Packr({ useRecords: false, moreTypes: false });
 

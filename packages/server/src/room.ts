@@ -10,6 +10,8 @@ import {
   PHASE_PLAYING,
   RED,
   sanitizeSettings,
+  SERIES_WINS,
+  seriesLimits,
   Simulation,
   SPECTATORS,
   type ChatKind,
@@ -24,10 +26,29 @@ import {
 } from '@hyperhax/shared';
 import type { Conn } from './conn';
 import { MatchStats } from './stats';
-import type { ProfileStore } from './store';
+import { seriesWeight, type ProfileStore } from './store';
 
 /** Queued input beyond this many 60 Hz ticks' worth is collapsed so a lagging client catches up. */
 const MAX_QUEUE = 4;
+
+const COLOR_NAMES = { [RED]: 'Red', [BLUE]: 'Blue' } as const;
+
+/** A best-of-3 series in progress. Counts are kept for the colors the teams have now. */
+interface Series {
+  /** 1-based number of the current game. */
+  game: number;
+  /** Games won. */
+  red: number;
+  blue: number;
+  /** Score of every finished game. */
+  games: { red: number; blue: number }[];
+  /** Seconds played in finished games. */
+  time: number;
+  /** Teams have switched colors since the first game. */
+  swapped: boolean;
+  /** A team has won the series; only the last game's end pause is left. */
+  over: boolean;
+}
 
 export class Room {
   readonly members: Conn[] = [];
@@ -36,11 +57,14 @@ export class Room {
   settings: GameSettings = { ...DEFAULT_SETTINGS };
   teamsLocked = false;
   ranked = true;
+  /** Start a best-of-3 series instead of a single match. */
+  bestOf3 = true;
   mapId = DEFAULT_MAP_ID;
   mapSource = BUILTIN_MAPS[0].source;
   stadium: Stadium = parseStadium(this.mapSource);
   sim: Simulation | null = null;
   private stats: MatchStats | null = null;
+  private series: Series | null = null;
   /** When the next simulation step is due (performance.now() ms). */
   private nextTick = 0;
   private events: SimEvent[] = [];
@@ -95,6 +119,8 @@ export class Room {
       settings: this.settings,
       teamsLocked: this.teamsLocked,
       ranked: this.ranked,
+      bestOf3: this.bestOf3,
+      series: this.series && { game: this.series.game, red: this.series.red, blue: this.series.blue },
       mapId: this.mapId,
       mapName: this.stadium.name,
       playing: this.playing,
@@ -150,7 +176,7 @@ export class Room {
     c.resetInputs();
     c.send({ t: 'map', id: this.mapId, source: this.mapSource });
     c.send({ t: 'joined', room: this.state() });
-    if (this.sim) c.send({ t: 'gameStart', settings: this.settings });
+    if (this.sim) c.send({ t: 'gameStart', settings: this.sim.settings });
   }
 
   leave(c: Conn, reason?: string): void {
@@ -168,6 +194,7 @@ export class Room {
     }
     if (this.members.length === 0) {
       this.sim = null;
+      this.series = null;
       this.onChange();
       return;
     }
@@ -243,12 +270,13 @@ export class Room {
     this.broadcastState();
   }
 
-  /** Records the finished match: careers and ratings, then the summary for everyone. */
+  /** Records the finished match (a single game or a whole series): careers and ratings, then the summary for everyone. */
   private finishMatch(winner: 1 | 2): void {
     const sim = this.sim;
     const stats = this.stats;
     if (!sim || !stats) return;
     this.stats = null;
+    const series = this.series;
     const teams = this.members.flatMap((m) => {
       const team = this.teams.get(m.id);
       return m.profile && (team === RED || team === BLUE) ? [{ profileId: m.profile.id, team: team as 1 | 2 }] : [];
@@ -256,8 +284,14 @@ export class Room {
     // Only ranked matches with someone on both sides count.
     const rated = this.ranked && teams.some((t) => t.team === RED) && teams.some((t) => t.team === BLUE);
     const mvp = stats.mvp(winner);
-    const ratings = this.store.applyMatch({ winner, teams, stats: stats.careers(), mvp }, rated);
-    this.broadcast({ t: 'matchEnd', summary: stats.summary(sim, this.stadium.name, winner, this.ranked, rated, ratings, mvp) });
+    // A series won 2-0 moves ratings more than one won 2-1.
+    const weight = series ? seriesWeight(winner === RED ? series.blue : series.red) : 1;
+    const ratings = this.store.applyMatch({ winner, teams, stats: stats.careers(), mvp, weight }, rated);
+    const score = series
+      ? { red: series.red, blue: series.blue, games: series.games, duration: Math.round(series.time) }
+      : { red: sim.red, blue: sim.blue, games: null, duration: Math.round(sim.time) };
+    const summary = stats.summary({ ...score, winner, map: this.stadium.name, ranked: this.ranked, rated }, ratings, mvp);
+    this.broadcast({ t: 'matchEnd', summary });
     for (const m of this.members) {
       const p = m.profile && this.store.get(m.profile.id);
       if (p) {
@@ -291,12 +325,17 @@ export class Room {
 
   swapTeams(): void {
     if (this.sim) return;
+    this.flipColors();
+    this.system('Teams swapped');
+    this.broadcastState();
+  }
+
+  /** Red players become blue and the other way round, which also switches their sides of the pitch. */
+  private flipColors(): void {
     for (const [id, team] of this.teams) {
       if (team === RED) this.teams.set(id, BLUE);
       else if (team === BLUE) this.teams.set(id, RED);
     }
-    this.system('Teams swapped');
-    this.broadcastState();
   }
 
   setTeam(by: Conn, id: number, team: TeamId): void {
@@ -321,13 +360,21 @@ export class Room {
     this.broadcastState();
   }
 
+  /** Starts a match: a single game, or the first game of a best-of-3 series. */
   start(): void {
     if (this.sim) return;
-    const sim = new Simulation(this.stadium, this.settings);
     this.stats = new MatchStats((connId) => {
       const m = this.members.find((x) => x.id === connId);
       return m?.profile ? { connId, profileId: m.profile.id, name: m.name, avatar: m.avatar } : undefined;
     });
+    this.series = this.bestOf3 ? { game: 1, red: 0, blue: 0, games: [], time: 0, swapped: false, over: false } : null;
+    this.startGame();
+  }
+
+  private startGame(): void {
+    // A series sets its own limits: 10 goals or 10 minutes, the decider 5 and 5.
+    const settings = this.series ? { ...this.settings, ...seriesLimits(this.series.game) } : this.settings;
+    const sim = new Simulation(this.stadium, settings);
     for (const c of this.members) {
       const team = this.teams.get(c.id) ?? SPECTATORS;
       if (team !== SPECTATORS) sim.addPlayer(c.id, team);
@@ -335,13 +382,28 @@ export class Room {
     }
     sim.resetPositions();
     this.sim = sim;
-    this.broadcast({ t: 'gameStart', settings: this.settings });
+    this.broadcast({ t: 'gameStart', settings });
     this.broadcastState();
+  }
+
+  /** Between games of a series: the teams switch sides and the next game starts. */
+  private nextGame(): void {
+    const s = this.series;
+    if (!s) return;
+    this.flipColors();
+    [s.red, s.blue] = [s.blue, s.red];
+    s.games = s.games.map((g) => ({ red: g.blue, blue: g.red }));
+    s.swapped = !s.swapped;
+    s.game++;
+    this.stats?.nextGame(s.swapped);
+    this.system(`Game ${s.game}${s.game === 3 ? ' (decider)' : ''}: sides switched, first to ${seriesLimits(s.game).scoreLimit}`);
+    this.startGame();
   }
 
   stop(): void {
     if (!this.sim) return;
     this.sim = null;
+    this.series = null;
     this.broadcast({ t: 'gameStop' });
     this.broadcastState();
   }
@@ -353,7 +415,7 @@ export class Room {
     this.broadcastState();
   }
 
-  updateSettings(patch: Partial<GameSettings>, teamsLocked?: boolean, ranked?: boolean): void {
+  updateSettings(patch: Partial<GameSettings>, teamsLocked?: boolean, ranked?: boolean, bestOf3?: boolean): void {
     if (typeof teamsLocked === 'boolean') this.teamsLocked = teamsLocked;
     if (!this.sim) {
       this.settings = sanitizeSettings(this.settings, patch);
@@ -361,6 +423,10 @@ export class Room {
       if (typeof ranked === 'boolean' && ranked !== this.ranked) {
         this.ranked = ranked;
         this.system(ranked ? 'Matches are now ranked' : 'Matches are now unranked: ratings and stats will not change');
+      }
+      if (typeof bestOf3 === 'boolean' && bestOf3 !== this.bestOf3) {
+        this.bestOf3 = bestOf3;
+        this.system(bestOf3 ? 'Matches are now best of 3' : 'Matches are now a single game');
       }
     }
     this.broadcastState();
@@ -443,13 +509,35 @@ export class Room {
         this.system(text, 'goal');
         break;
       }
-      case 'victory':
-        this.broadcast({ t: 'victory', team: e.team });
-        this.finishMatch(e.team);
-        this.system(`🏆 ${e.team === RED ? 'Red' : 'Blue'} team wins ${this.sim?.red}–${this.sim?.blue}!`, 'goal');
+      case 'victory': {
+        const sim = this.sim;
+        const s = this.series;
+        if (!sim) break;
+        const team = COLOR_NAMES[e.team];
+        if (!s) {
+          this.broadcast({ t: 'victory', team: e.team });
+          this.finishMatch(e.team);
+          this.system(`🏆 ${team} team wins ${sim.red}–${sim.blue}!`, 'goal');
+          break;
+        }
+        if (e.team === RED) s.red++;
+        else s.blue++;
+        s.games.push({ red: sim.red, blue: sim.blue });
+        s.time += sim.time;
+        s.over = Math.max(s.red, s.blue) >= SERIES_WINS;
+        this.broadcast({ t: 'victory', team: e.team, series: { game: s.game, red: s.red, blue: s.blue, over: s.over } });
+        if (s.over) {
+          this.finishMatch(e.team);
+          this.system(`🏆 ${team} team wins the series ${Math.max(s.red, s.blue)}–${Math.min(s.red, s.blue)}!`, 'goal');
+        } else {
+          this.system(`${team} wins game ${s.game} ${sim.red}–${sim.blue} · series ${s.red}–${s.blue} (red–blue)`, 'goal');
+          this.broadcastState();
+        }
         break;
+      }
       case 'gameover':
-        this.stop();
+        if (this.series && !this.series.over) this.nextGame();
+        else this.stop();
         break;
       case 'ballReset':
         if (e.reason === 'out') this.system('Ball was stuck out of play and was dropped back onto the pitch');

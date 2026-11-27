@@ -179,7 +179,7 @@ function handle(msg: ServerMessage): void {
       break;
     case 'gameStart':
       session.startGame(msg.settings);
-      set({ panelOpen: false, banner: null, matchSummary: null, hud: { red: 0, blue: 0, seconds: 0, phase: 0, overtime: false, pauseCountdown: 0 } });
+      set({ gameSettings: msg.settings, panelOpen: false, matchSummary: null, hud: { red: 0, blue: 0, seconds: 0, phase: 0, overtime: false, pauseCountdown: 0 } });
       break;
     case 'gameStop':
       session.stopGame();
@@ -205,13 +205,19 @@ function handle(msg: ServerMessage): void {
       audio.victory();
       celebrate(msg.team, true);
       const h = get().hud;
+      const color = msg.team === RED ? 'RED' : 'BLUE';
+      const s = msg.series;
       set({
         banner: {
           key: bannerKey++,
           kind: 'victory',
           team: msg.team,
-          title: `${msg.team === RED ? 'RED' : 'BLUE'} WINS`,
-          subtitle: `${h.red} – ${h.blue}`,
+          title: `${color} WINS`,
+          subtitle: !s
+            ? `${h.red} – ${h.blue}`
+            : s.over
+              ? `the series ${Math.max(s.red, s.blue)} – ${Math.min(s.red, s.blue)}`
+              : `game ${s.game}  ${h.red} – ${h.blue}  ·  series ${s.red} – ${s.blue}  ·  sides switch`,
         },
       });
       break;

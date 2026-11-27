@@ -42,7 +42,7 @@ function TeamTable({ team, players, rated }: { team: 1 | 2; players: MatchPlayer
               <td className="py-1.5">
                 <div className="flex items-center gap-2">
                   <AvatarBadge avatar={p.avatar} name={p.name} team={team} size={24} />
-                  <span className="max-w-28 truncate font-medium">{p.name}</span>
+                  <span className="max-w-44 truncate font-medium">{p.name}</span>
                   {p.mvp && (
                     <span className="flex items-center gap-1 rounded-full bg-amber-300/15 px-1.5 py-0.5 font-display text-[10px] font-bold text-amber-200">
                       <Crown size={11} /> MVP
@@ -96,13 +96,26 @@ export function MatchSummary() {
   const blue = summary.players.filter((p) => p.team === 2);
   return (
     <div className="absolute inset-0 z-[45] flex items-center justify-center bg-black/80 p-4">
-      <div ref={ref} className="glass max-h-full w-full max-w-4xl space-y-4 overflow-y-auto rounded-3xl p-6 scrollbar-thin">
+      <div ref={ref} className="glass max-h-full w-full max-w-6xl space-y-4 overflow-y-auto rounded-3xl p-6 scrollbar-thin">
         <div className="flex items-start justify-between">
           <div>
             <div className="banner-title text-4xl" style={{ color, textShadow: `0 0 24px ${color}88` }}>
-              {summary.winner === 1 ? 'RED' : 'BLUE'} WINS
+              {summary.winner === 1 ? 'RED' : 'BLUE'} WINS{summary.games && ' THE SERIES'}
             </div>
+            {summary.games && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {summary.games.map((g, i) => (
+                  <span key={i} className="rounded-lg bg-black/30 px-2.5 py-1 font-display text-sm font-bold tabular-nums">
+                    <span className="mr-2 text-[11px] tracking-wider text-white/40 uppercase">{i === 2 ? 'Decider' : `Game ${i + 1}`}</span>
+                    <span className="text-[#ff8b9a]">{g.red}</span>
+                    <span className="mx-1 text-white/30">–</span>
+                    <span className="text-[#86c0ff]">{g.blue}</span>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="mt-1 text-sm text-white/50">
+              {summary.games && 'Best of 3 · games shown in the final colors · '}
               {summary.map} · {fmt(summary.duration)}
               {!summary.ranked ? ' · unranked match' : !summary.rated && ' · not rated (a team was empty)'}
             </div>

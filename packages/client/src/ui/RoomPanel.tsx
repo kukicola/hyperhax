@@ -143,14 +143,22 @@ export function RoomPanel() {
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[3px]">
-      <div className="glass flex max-h-full w-full max-w-4xl flex-col gap-4 overflow-y-auto rounded-3xl p-5 scrollbar-thin">
+      <div className="glass flex max-h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto rounded-3xl p-6 scrollbar-thin">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h2 className="truncate font-display text-2xl font-bold">{room.name}</h2>
-            <p className="text-xs text-white/45">
-              {room.mapName} · {room.players.length}/{room.maxPlayers} players · {s.scoreLimit ? `first to ${s.scoreLimit}` : 'no score limit'} ·{' '}
-              {s.timeLimit ? `${s.timeLimit} min` : 'no time limit'} · {room.ranked ? 'ranked' : 'unranked'}
+            <p className="text-sm text-white/45">
+              {room.mapName} · {room.players.length}/{room.maxPlayers} players ·{' '}
+              {room.bestOf3
+                ? `best of 3 (10 goals or 10 min, decider 5 and 5, sides switch every game)`
+                : `${s.scoreLimit ? `first to ${s.scoreLimit}` : 'no score limit'} · ${s.timeLimit ? `${s.timeLimit} min` : 'no time limit'}`}{' '}
+              · {room.ranked ? 'ranked' : 'unranked'}
             </p>
+            {room.series && (
+              <p className="mt-1 font-display text-sm font-bold tracking-wider text-white/70 uppercase">
+                Game {room.series.game} of 3 · series <span className="text-[#ff8b9a]">{room.series.red}</span> – <span className="text-[#86c0ff]">{room.series.blue}</span>
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 gap-2">
             {room.playing && (
@@ -164,7 +172,7 @@ export function RoomPanel() {
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-3">
           <TeamColumn team={RED} players={byTeam(RED)} isAdmin={isAdmin} me={me} locked={room.teamsLocked} />
           <TeamColumn team={SPECTATORS} players={byTeam(SPECTATORS)} isAdmin={isAdmin} me={me} locked={room.teamsLocked} />
           <TeamColumn team={BLUE} players={byTeam(BLUE)} isAdmin={isAdmin} me={me} locked={room.teamsLocked} />
@@ -175,7 +183,7 @@ export function RoomPanel() {
             <div className="flex flex-wrap items-end gap-3">
               {!room.playing ? (
                 <button className="btn btn-primary !px-6 !py-3 text-base" onClick={() => send({ t: 'start' })}>
-                  <Play size={18} /> Start game
+                  <Play size={18} /> {room.bestOf3 ? 'Start best of 3' : 'Start game'}
                 </button>
               ) : (
                 <>
@@ -198,7 +206,7 @@ export function RoomPanel() {
               </button>
               <label className="block">
                 <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Score limit</span>
-                <select className="field !py-2" disabled={room.playing} value={s.scoreLimit} onChange={(e) => send({ t: 'settings', settings: { scoreLimit: Number(e.target.value) } })}>
+                <select className="field !py-2" disabled={room.playing || room.bestOf3} value={s.scoreLimit} onChange={(e) => send({ t: 'settings', settings: { scoreLimit: Number(e.target.value) } })}>
                   {Array.from({ length: 15 }, (_, i) => (
                     <option key={i} value={i}>{i === 0 ? '∞' : i}</option>
                   ))}
@@ -206,7 +214,7 @@ export function RoomPanel() {
               </label>
               <label className="block">
                 <span className="mb-1 block text-[11px] font-semibold tracking-wider text-white/45 uppercase">Time limit</span>
-                <select className="field !py-2" disabled={room.playing} value={s.timeLimit} onChange={(e) => send({ t: 'settings', settings: { timeLimit: Number(e.target.value) } })}>
+                <select className="field !py-2" disabled={room.playing || room.bestOf3} value={s.timeLimit} onChange={(e) => send({ t: 'settings', settings: { timeLimit: Number(e.target.value) } })}>
                   {Array.from({ length: 15 }, (_, i) => (
                     <option key={i} value={i}>{i === 0 ? '∞' : `${i} min`}</option>
                   ))}
@@ -246,13 +254,19 @@ export function RoomPanel() {
                 disabled={room.playing}
                 onChange={(v) => send({ t: 'settings', settings: {}, ranked: v })}
               />
+              <Toggle
+                label="Best of 3"
+                checked={room.bestOf3}
+                disabled={room.playing}
+                onChange={(v) => send({ t: 'settings', settings: {}, bestOf3: v })}
+              />
               <span className="text-xs text-white/40">Click or right-click a player to move them, make them admin or kick them. Drag to move between teams.</span>
             </div>
             <AdminSettings settings={s} disabled={room.playing} />
           </>
         ) : (
           <div className="rounded-2xl border border-white/5 bg-black/20 px-4 py-3 text-sm text-white/55">
-            {room.playing ? 'Match in progress.' : 'Waiting for the admin to start the game…'}
+            {room.playing ? (room.series ? `Best of 3 in progress: game ${room.series.game}.` : 'Match in progress.') : 'Waiting for the admin to start the game…'}
             <span className="ml-2 text-white/35">
               Tap {Math.round(s.minKickPower * 100)}% → charged {Math.round(s.maxKickPower * 100)}% in {(s.chargeTicks / 60).toFixed(2)}s · dash every{' '}
               {(s.dashCooldownTicks / 60).toFixed(1)}s

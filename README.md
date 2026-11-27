@@ -76,6 +76,11 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
   `kickingAcceleration`/`kickingDamping`, like holding kick in the original. If the ball isn't in reach when you
   release, the shot still fires if it arrives within a short grace window.
 - **Dash**: adds a burst of speed in the direction you're holding (or the direction you're already moving), with a 3s cooldown.
+- **Best of 3** (on by default, a room toggle): a match is a series. Games 1 and 2 go to 10 goals or 10
+  minutes, the decider to 5 goals or 5 minutes, and the teams switch colors (and so sides) after every game.
+  The series counts as one match for ratings and career stats; a 2-0 sweep moves ratings 1.5x as much as a
+  2-1 win. Stopping a series before it's decided rates nothing. Turn it off to play single games with the
+  room's own score and time limits.
 - The room admin can tune all of this (charge time, tap/full power, grace window, dash cooldown and strength) under
   *Gameplay tuning*, plus score/time limits, stadium, team lock and random teams. Admins drag players between teams.
 - Stadiums: **Futsal x3** (default) and **Futsal x2**, a smaller 2v2 version of it, are built in; admins can load any HaxBall `.hbs` file. Every stadium is drawn with the HyperHax court style (lit court, glowing lines, team-tinted halves and nets) while the geometry stays exactly as defined.
@@ -88,7 +93,7 @@ match is lost. Use HTTPS on the domain if you can; the client connects with `wss
   up, keeping the rating of whichever profile played more games). Signing out ends only that device's session.
 - Without signing in you play as a guest: the profile lives in one browser (a secret session token in local
   storage). Signed-in browsers use the same token as their session, linked to the account on the server.
-- A profile has a rating (Elo on team averages, starting at 1000) and career totals.
+- A profile has a rating (Elo on team averages, K = 32, starting at 1000; x1.5 for a best-of-3 won 2-0) and career totals.
   To clear the ranking, raise `SEASON` in `packages/server/src/store.ts` and deploy: every profile goes back
   to 1000 with empty stats, keeping names, avatars and Google sign-ins. The lobby shows a leaderboard, and
   admins can **Balance teams** by rating.

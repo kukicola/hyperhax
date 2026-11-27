@@ -89,10 +89,10 @@ describe('a full match', () => {
     const roomId = (await alice.wait('joined')).room.id;
     bob.send({ t: 'joinRoom', id: roomId, password: '' });
     await bob.wait('joined');
-    alice.send({ t: 'settings', settings: { scoreLimit: 1, timeLimit: 0 } });
+    alice.send({ t: 'settings', settings: { scoreLimit: 1, timeLimit: 0 }, bestOf3: false });
     alice.send({ t: 'setTeam', id: alice.id, team: RED });
     alice.send({ t: 'setTeam', id: bob.id, team: BLUE });
-    await alice.wait('room', (m) => m.room.players.filter((p) => p.team !== 0).length === 2 && m.room.settings.scoreLimit === 1);
+    await alice.wait('room', (m) => m.room.players.filter((p) => p.team !== 0).length === 2 && m.room.settings.scoreLimit === 1 && !m.room.bestOf3);
     alice.send({ t: 'start' });
     await alice.wait('gameStart');
 

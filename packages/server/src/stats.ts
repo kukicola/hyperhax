@@ -1,9 +1,12 @@
 import { RED, SPEED_TO_KMH, type MatchPlayerStats, type MatchSummary, type SimEvent, type Simulation } from '@hyperhax/shared';
 
+const flip = (team: 1 | 2): 1 | 2 => (team === 1 ? 2 : 1);
+
 interface Line {
   profileId: string;
   name: string;
   avatar: string;
+  /** Color of the player's team in the first game. */
   team: 1 | 2;
   goals: number;
   assists: number;
@@ -22,8 +25,13 @@ export interface Participant {
   avatar: string;
 }
 
-/** Collects one match's statistics from simulation events, keyed by profile so rejoins keep their line. */
+/**
+ * Collects one match's statistics from simulation events, keyed by profile so rejoins keep their line.
+ * A best-of-3 series is one match: its games add up, and teams are tracked by their first-game color.
+ */
 export class MatchStats {
+  /** Teams have switched colors since the first game. */
+  swapped = false;
   private lines = new Map<string, Line>();
   private teamTicks: [number, number] = [0, 0];
   private lastToucher: number | null = null;
@@ -33,8 +41,9 @@ export class MatchStats {
 
   private line(connId: number, sim: Simulation): Line | undefined {
     const who = this.resolve(connId);
-    const team = sim.getPlayer(connId)?.team;
-    if (!who || !team) return undefined;
+    const color = sim.getPlayer(connId)?.team;
+    if (!who || !color) return undefined;
+    const team = this.swapped ? flip(color) : color;
     let l = this.lines.get(who.profileId);
     if (!l) {
       l = { profileId: who.profileId, name: who.name, avatar: who.avatar, team, goals: 0, assists: 0, ownGoals: 0, shotsOnTarget: 0, saves: 0, touches: 0, possessionTicks: 0, fastestShot: 0 };
@@ -100,12 +109,21 @@ export class MatchStats {
     }
   }
 
+  /** Call when a new simulation starts, e.g. the next game of a series. */
+  nextGame(swapped: boolean): void {
+    this.swapped = swapped;
+    this.lastToucher = null;
+    this.lineupSize = -1;
+  }
+
   /** Simple MVP score: goals weigh most, then assists, saves and shots on target. */
   private static score(l: Line, winner: 1 | 2): number {
     return l.goals * 3 + l.assists * 2 + l.saves * 1.5 + l.shotsOnTarget * 0.5 - l.ownGoals * 2 + (l.team === winner ? 1 : 0);
   }
 
-  mvp(winner: 1 | 2): string | null {
+  /** winner: in the current colors. */
+  mvp(color: 1 | 2): string | null {
+    const winner = this.swapped ? flip(color) : color;
     let best: Line | null = null;
     for (const l of this.lines.values()) if (!best || MatchStats.score(l, winner) > MatchStats.score(best, winner)) best = l;
     return best && MatchStats.score(best, winner) > 0 ? best.profileId : null;
@@ -120,14 +138,21 @@ export class MatchStats {
     return out;
   }
 
-  summary(sim: Simulation, map: string, winner: 1 | 2, ranked: boolean, rated: boolean, ratings: Map<string, { before: number; after: number }>, mvp: string | null): MatchSummary {
+  /** Everything in the current colors: score (goals, or games won in a series), winner and games. */
+  summary(
+    result: Pick<MatchSummary, 'red' | 'blue' | 'winner' | 'duration' | 'games' | 'map' | 'ranked' | 'rated'>,
+    ratings: Map<string, { before: number; after: number }>,
+    mvp: string | null,
+  ): MatchSummary {
     const total = this.teamTicks[0] + this.teamTicks[1];
+    const color = (team: 1 | 2) => (this.swapped ? flip(team) : team);
+    const ticks = this.swapped ? [this.teamTicks[1], this.teamTicks[0]] : this.teamTicks;
     const players: MatchPlayerStats[] = [...this.lines.values()]
       .map((l) => ({
         profileId: l.profileId,
         name: l.name,
         avatar: l.avatar,
-        team: l.team,
+        team: color(l.team),
         goals: l.goals,
         assists: l.assists,
         ownGoals: l.ownGoals,
@@ -142,14 +167,8 @@ export class MatchStats {
       }))
       .sort((a, b) => a.team - b.team || b.goals - a.goals || b.assists - a.assists);
     return {
-      red: sim.red,
-      blue: sim.blue,
-      winner,
-      duration: Math.round(sim.time),
-      map,
-      possession: total ? [this.teamTicks[0] / total, this.teamTicks[1] / total] : [0.5, 0.5],
-      ranked,
-      rated,
+      ...result,
+      possession: total ? [ticks[0] / total, ticks[1] / total] : [0.5, 0.5],
       players,
     };
   }

@@ -1,4 +1,4 @@
-import type { ChatKind, MatchSummary, ProfileSummary, RoomState, RoomSummary } from '@hyperhax/shared';
+import type { ChatKind, GameSettings, MatchSummary, ProfileSummary, RoomState, RoomSummary } from '@hyperhax/shared';
 import { create } from 'zustand';
 import { loadPrefs, savePrefs, type Prefs } from './prefs';
 
@@ -44,6 +44,8 @@ interface State {
   toasts: Toast[];
   banner: Banner | null;
   hud: Hud;
+  /** Settings of the game being played (a best-of-3 game has its own limits). */
+  gameSettings: GameSettings | null;
   panelOpen: boolean;
   settingsOpen: boolean;
   gamepad: string | null;
@@ -73,6 +75,7 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   banner: null,
   hud: { red: 0, blue: 0, seconds: 0, phase: 0, overtime: false, pauseCountdown: 0 },
+  gameSettings: null,
   panelOpen: true,
   settingsOpen: false,
   gamepad: null,

@@ -39,7 +39,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" onMouseDown={onClose}>
-      <div className={clsx('glass w-full rounded-2xl p-6', wide ? 'max-w-2xl' : 'max-w-md')} onMouseDown={(e) => e.stopPropagation()}>
+      <div className={clsx('glass max-h-full w-full overflow-y-auto rounded-2xl p-6 scrollbar-thin', wide ? 'max-w-5xl' : 'max-w-lg')} onMouseDown={(e) => e.stopPropagation()}>
         <div className="mb-5 flex items-center justify-between">
           <h2 className="font-display text-xl font-bold tracking-wide">{title}</h2>
           <button className="btn btn-ghost !p-2" onClick={onClose} aria-label="Close">

@@ -61,3 +61,14 @@ export function kickPowerFor(settings: GameSettings, charge: number): number {
   const eased = 1 - (1 - t) * (1 - t);
   return settings.minKickPower + (settings.maxKickPower - settings.minKickPower) * eased;
 }
+
+/** Games a team must win to take a best-of-3 series. */
+export const SERIES_WINS = 2;
+
+/**
+ * Score and time limits of a best-of-3 game (1-based): the first two go to 10 goals or 10 minutes,
+ * the decider to 5 goals or 5 minutes.
+ */
+export function seriesLimits(game: number): Pick<GameSettings, 'scoreLimit' | 'timeLimit'> {
+  return game < 3 ? { scoreLimit: 10, timeLimit: 10 } : { scoreLimit: 5, timeLimit: 5 };
+}

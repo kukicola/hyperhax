@@ -13,6 +13,11 @@ export const START_RATING = 1000;
 export const SEASON = 2;
 /** How much one match can move a rating. */
 const K_FACTOR = 32;
+/** A best-of-3 won 2-0 moves ratings this much more than one won 2-1. */
+export const SWEEP_WEIGHT = 1.5;
+
+/** Weight of a series result on ratings: a sweep counts more than a win in the decider. */
+export const seriesWeight = (loserWins: number): number => (loserWins === 0 ? SWEEP_WEIGHT : 1);
 
 interface StoredProfile extends ProfileSummary {
   /** Hashes of the session tokens of every browser signed in to this profile. */
@@ -39,6 +44,8 @@ export interface MatchResult {
   /** Per-profile totals to add to careers (anyone who played, including leavers). */
   stats: Map<string, Partial<CareerStats>>;
   mvp: string | null;
+  /** Multiplies the rating change (see seriesWeight); 1 when missing. */
+  weight?: number;
 }
 
 const emptyCareer = (): CareerStats => ({ games: 0, wins: 0, losses: 0, goals: 0, assists: 0, ownGoals: 0, saves: 0, shots: 0, mvps: 0 });
@@ -199,7 +206,7 @@ export class ProfileStore {
 
   /**
    * Elo with team averages: each player's change depends on how their team's average rating
-   * compared with the other team's. Returns the new ratings.
+   * compared with the other team's, scaled by the result's weight. Returns the new ratings.
    */
   applyMatch(result: MatchResult, rated: boolean): Map<string, { before: number; after: number }> {
     const changes = new Map<string, { before: number; after: number }>();
@@ -225,7 +232,7 @@ export class ProfileStore {
         const other = team === 1 ? blue : red;
         const expected = 1 / (1 + 10 ** ((other - own) / 400));
         const won = team === result.winner;
-        p.rating = Math.round(p.rating + K_FACTOR * ((won ? 1 : 0) - expected));
+        p.rating = Math.round(p.rating + K_FACTOR * (result.weight ?? 1) * ((won ? 1 : 0) - expected));
         p.games++;
         if (won) p.wins++;
         else p.losses++;
